@@ -74,7 +74,10 @@ export default {
     const path = url.pathname;
 
     // 前端页面一律放行，不做鉴权（不会触发浏览器原生 Basic Auth 框）
-    if (!path.startsWith("/api/")) {
+    // 注意：API 前缀有两个 —— /api/*（本机接口）与 /github_api/*（PAT 透明代理），
+    // 二者都必须落到下面的鉴权 + 路由逻辑，绝不能被当成静态资源丢给 ASSETS。
+    const isApi = path.startsWith("/api/") || path.startsWith("/github_api");
+    if (!isApi) {
       if (path === "/") return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
       return env.ASSETS.fetch(request);
     }
