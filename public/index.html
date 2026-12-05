@@ -664,13 +664,41 @@ async function renderRunDetail(owner, repo, run){
         const btn = row.querySelector('button');
         btn.disabled = !!a.expired;
         btn.onclick = async () => {
-          // JS 直接 fetch：gh() 自动带 Basic 头过 Worker 鉴权；代理侧跟完 302
-          // 后把 zip 字节流原样回传。拿到 Response 后用浏览器能力落盘：
-          //   首选 File System Access API —— response.body 直接 pipe 进磁盘，
-          //   不落 Blob、不占内存、弹原生保存框，凭证也不进 URL；
-          //   不支持时兜底 Blob + <a download>。
+          // 三档降级下载（网上公认的带鉴权下载最佳实践）：
+          //  ① 通用解析：代理带 PAT 拿到 302 Location，再交 /api/resolve 逐跳
+          //     跟到最终 URI（Azure 签名 URL，自带签名、无需任何请求头），
+          //     <a download> 交给浏览器原生下载器 —— 零内存、不经 Worker 带宽、
+          //     凭证不进 URL，最优；
+          //  ② 流式写盘：拿不到签名 URL 时，fetch 带 Basic 头过代理，
+          //     response.body 直接 pipeTo showSaveFilePicker 的 writable，内存恒定；
+          //  ③ Blob 兜底：老浏览器无 FS API 时 r.blob() + createObjectURL。
           const fname = (a.name || 'artifact') + '.zip';
           btn.disabled = true;
+          btn.textContent = '解析中…';
+
+          // —— 档①：通用解析端点 → 预签名 URL 原生下载 ——
+          try {
+            // 先让后端带着 PAT 问一次 zip 端点，拿到 302 的 Location
+            const probe = await ghJson(`/repos/${owner}/${repo}/actions/artifacts/${a.id}/zip?__resolve=1`);
+            const target = probe && (probe.location || probe.url);
+            if (target) {
+              // 再走通用解析器，逐跳跟到最终 URI（不限于 GH，签名存储也能跟）
+              const res = await api('/api/resolve?url=' + encodeURIComponent(target) + '&max=5');
+              if (res && res.url) {
+                const link = document.createElement('a');
+                link.href = res.url; link.download = fname; link.rel = 'noopener';
+                document.body.appendChild(link); link.click(); link.remove();
+                btn.textContent = '已开始';
+                setTimeout(() => { btn.textContent = '下载'; btn.disabled = false; }, 2500);
+                return;
+              }
+            }
+            if (probe && probe.error) throw new Error(probe.error);
+          } catch (e) {
+            // 落到档②/③，不 alert（解析器可能不可用，继续试直连）
+          }
+
+          // —— 档②/③：带凭证 fetch 过代理 ——
           btn.textContent = '下载中…';
           let r;
           try {

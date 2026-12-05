@@ -113,6 +113,79 @@ export default {
       return json({ ok: true, user: creds.user, ghUser: creds.ghUser || "", hasPat: true });
     }
 
+    // ---- /api/resolve ：通用重定向解析（不限于 GitHub）----
+    // 入参：?url=<绝对URL>&max=<最大跳数，默认5，上限10>
+    // 行为：逐跳跟随 3xx，直到拿到非 3xx 响应为止；把最终 URL 以 JSON 回给前端。
+    //   3xx 跟随时不带 Authorization（跨到签名存储等第三方时，带鉴权头会被拒）。
+    // 出参：{ url, status, hops, chain[] } ；超限/缺参/非法协议返回 400/502。
+    if (path === "/api/resolve") {
+      const raw = url.searchParams.get("url") || "";
+      let max = parseInt(url.searchParams.get("max") || "5", 10);
+      if (!Number.isFinite(max) || max < 1) max = 1;
+      if (max > 10) max = 10;
+      if (!raw) return json({ error: "缺少 url 参数", code: "bad_request" }, 400);
+
+      let cur: string;
+      try {
+        const u = new URL(raw);
+        // 只允许 http(s)，避免被拿去打 file: / gopher: 之类
+        if (u.protocol !== "http:" && u.protocol !== "https:") {
+          return json({ error: "仅支持 http/https 协议", code: "bad_request" }, 400);
+        }
+        cur = u.toString();
+      } catch {
+        return json({ error: "url 非法", code: "bad_request" }, 400);
+      }
+
+      const chain: { status: number; location: string }[] = [];
+      const anon = new Headers();
+      anon.set("user-agent", UA);
+      anon.set("accept", "*/*");
+
+      for (let i = 0; i <= max; i++) {
+        let r: Response;
+        try {
+          // redirect:"manual" 自己逐跳处理，才能每跳决定是否带鉴权头
+          r = await fetch(cur, { headers: anon, redirect: "manual" });
+        } catch (e: any) {
+          return json(
+            { error: `解析失败: ${String(e?.message || e)}`, url: cur, hops: i, chain },
+            502
+          );
+        }
+        const st = r.status;
+        if (st === 301 || st === 302 || st === 303 || st === 307 || st === 308) {
+          const loc = r.headers.get("location");
+          if (!loc) {
+            return json({ error: "重定向响应缺少 Location", status: st, url: cur, hops: i, chain }, 502);
+          }
+          // Location 可能是相对路径，按当前 URL 解析成绝对地址
+          let next: string;
+          try {
+            next = new URL(loc, cur).toString();
+          } catch {
+            return json({ error: "Location 非法: " + loc, status: st, url: cur, hops: i, chain }, 502);
+          }
+          const nu = new URL(next);
+          if (nu.protocol !== "http:" && nu.protocol !== "https:") {
+            return json({ error: "重定向目标协议不受支持: " + nu.protocol, status: st, url: cur, hops: i, chain }, 502);
+          }
+          chain.push({ status: st, location: next });
+          cur = next;
+          // 303 语义上强制 GET，这里本就不发 body，统一按 GET 继续即可
+          continue;
+        }
+        // 拿到非 3xx —— 解析结束
+        return json({ url: cur, status: st, hops: chain.length, chain }, 200);
+      }
+
+      // 跑满 max 跳仍在重定向：判定为重定向环 / 跳数过多
+      return json(
+        { error: `超过最大重定向次数 ${max}（可能存在重定向环）`, code: "too_many_redirects", url: cur, hops: chain.length, chain },
+        502
+      );
+    }
+
     // ---- /github_api/* ：带 PAT 的透明反向代理到 api.github.com ----
     // 前端负责拼路径、解析响应、拉列表/日志等一切脏活；
     // 后端只做三件事：鉴权已过 → 注入 PAT → method/headers/body/status 原样透传。
