@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>GitHub Workflow Dispatch</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --bd:#30363d; --fg:#e6edf3; --mut:#8b949e; --acc:#238636; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:14px 18px; border-bottom:1px solid var(--bd); display:flex; gap:16px; align-items:center; }
+  header b { font-size:16px; }
+  nav a { color:var(--mut); text-decoration:none; margin-right:14px; cursor:pointer; }
+  nav a.on { color:var(--fg); }
+  main { max-width:860px; margin:0 auto; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:8px; padding:16px; margin-bottom:14px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  input, select, button, textarea { font:inherit; padding:8px 10px; border-radius:6px; border:1px solid var(--bd); background:#0d1117; color:var(--fg); }
+  button { background:var(--acc); border-color:var(--acc); cursor:pointer; font-weight:600; }
+  button.sec { background:#21262d; border-color:var(--bd); font-weight:400; }
+  .muted { color:var(--mut); }
+  .item { padding:12px; border:1px solid var(--bd); border-radius:6px; margin-bottom:8px; cursor:pointer; }
+  .item:hover { border-color:#58a6ff; }
+  .item .path { font-size:12px; color:var(--mut); }
+  label { display:block; margin:10px 0 4px; color:var(--mut); font-size:13px; }
+  .msg { padding:8px 10px; border-radius:6px; margin:10px 0; }
+  .ok { background:#12261e; color:#3fb950; }
+  .err { background:#2d1214; color:#f85149; }
+  h3 { margin:0 0 8px; }
+</style>
+</head>
+<body>
+<header>
+  <b>⚡ GH Dispatch</b>
+  <nav>
+    <a data-nav="repos" class="on">仓库</a>
+    <a data-nav="settings">设置</a>
+  </nav>
+</header>
+<main id="app"></main>
+
+<script>
+const app = document.getElementById('app');
+let state = { view: 'repos', repo: null, file: null, q: '' };
+
+const api = async (path, opts) => {
+  const r = await fetch(path, { credentials: 'include', ...opts });
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(typeof data === 'string' ? data : (data.error || ('HTTP ' + r.status)));
+  return data;
+};
+
+function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function msg(text, ok){ const d=document.createElement('div'); d.className='msg '+(ok?'ok':'err'); d.textContent=text; return d; }
+
+/* ---------- 初始化检查 ---------- */
+async function boot(){
+  try {
+    const cfg = await api('/api/config');
+    if (!cfg.initialized) return renderInit();
+  } catch(e) {
+    return renderInit(); // 401：还没初始化
+  }
+  renderRepos();
+}
+
+function renderInit(){
+  app.innerHTML = `
+    <div class="card">
+      <h3>首次设置密码</h3>
+      <p class="muted">用户名与密码两栏请填写<strong>相同</strong>的值，作为密码确认。设置后登录时用户名固定为 <code>user</code>。</p>
+      <label>用户名（= 密码）</label>
+      <input id="iu" type="password" />
+      <label>密码（与上一栏相同）</label>
+      <input id="ip" type="password" />
+      <div id="imsg"></div>
+      <div class="row" style="margin-top:12px"><button id="ibtn">设置密码</button></div>
+    </div>`;
+  document.getElementById('ibtn').onclick = async () => {
+    const u = document.getElementById('iu').value, p = document.getElementById('ip').value;
+    const box = document.getElementById('imsg'); box.innerHTML = '';
+    if (u !== p) { box.append(msg('两栏必须相同', false)); return; }
+    try {
+      const r = await fetch('/api/init', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ username:u, passwd:p }) });
+      const d = await r.json();
+      if (!r.ok || !d.ok) { box.append(msg(d.error || '失败', false)); return; }
+      box.append(msg('设置成功，请用 user / 你的密码重新登录', true));
+      setTimeout(()=>location.reload(), 1200);
+    } catch(e){ box.append(msg(e.message, false)); }
+  };
+}
+
+/* ---------- 仓库列表 ---------- */
+async function renderRepos(){
+  state.view = 'repos';
+  app.innerHTML = `<div class="card">
+      <div class="row">
+        <input id="q" placeholder="搜索仓库…" style="flex:1" value="${esc(state.q)}" />
+        <button class="sec" id="btnq">搜索</button>
+      </div>
+    </div><div id="list" class="muted">加载中…</div>`;
+  const go = async () => {
+    const q = document.getElementById('q').value; state.q = q;
+    const l = document.getElementById('list'); l.textContent = '加载中…';
+    try {
+      const d = await api('/api/repos?q=' + encodeURIComponent(q));
+      l.className = '';
+      l.innerHTML = d.repos.length ? '' : '<div class="card muted">没有仓库</div>';
+      d.repos.forEach(r => {
+        const el = document.createElement('div');
+        el.className = 'item';
+        el.innerHTML = `<div><strong>${esc(r.full_name)}</strong> ${r.private?'🔒':''}</div>
+                        <div class="path">${esc(r.description||'')}</div>`;
+        el.onclick = () => renderWorkflows(r.full_name);
+        l.append(el);
+      });
+    } catch(e){ l.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  };
+  document.getElementById('btnq').onclick = go;
+  document.getElementById('q').onkeydown = e => { if (e.key==='Enter') go(); };
+  go();
+}
+
+/* ---------- workflow 列表 ---------- */
+async function renderWorkflows(full){
+  const [owner, repo] = full.split('/');
+  app.innerHTML = `<div class="card"><a class="muted" id="back">← 返回仓库</a><h3 style="margin-top:8px">${esc(full)}</h3></div>
+    <div id="list" class="muted">扫描 workflows…</div>`;
+  document.getElementById('back').onclick = renderRepos;
+  try {
+    const d = await api(`/api/repos/${owner}/${repo}/workflows`);
+    const l = document.getElementById('list');
+    l.className = '';
+    if (!d.workflows.length) { l.innerHTML = '<div class="card muted">没有找到 workflow</div>'; return; }
+    d.workflows.forEach(w => {
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `<div><strong>${esc(w.name)}</strong></div><div class="path">${esc(w.path)}</div>`;
+      el.onclick = () => renderWorkflow(owner, repo, w);
+      l.append(el);
+    });
+  } catch(e){ document.getElementById('list').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- workflow 详情 + 表单 ---------- */
+async function renderWorkflow(owner, repo, w){
+  const fileName = w.path.split('/').pop();
+  app.innerHTML = `<div class="card"><a class="muted" id="back">← 返回</a><h3 style="margin-top:8px">${esc(w.name)}</h3>
+    <div class="path muted">${esc(w.path)}</div></div><div id="body" class="muted">解析 inputs…</div>`;
+  document.getElementById('back').onclick = () => renderWorkflows(`${owner}/${repo}`);
+  const body = document.getElementById('body');
+  try {
+    const d = await api(`/api/repos/${owner}/${repo}/workflow?file=${encodeURIComponent(fileName)}`);
+    body.className = '';
+    body.innerHTML = '';
+    const card = document.createElement('div'); card.className = 'card';
+    const refRow = document.createElement('div');
+    refRow.innerHTML = `<label>分支 (ref)</label><input id="ref" value="main" />`;
+    card.append(refRow);
+
+    if (d.inputs.length) {
+      d.inputs.forEach(inp => {
+        const lb = document.createElement('label');
+        lb.textContent = inp.name + (inp.required ? ' *' : '') + (inp.description ? ` — ${inp.description}` : '');
+        const wrap = document.createElement('div'); wrap.append(lb);
+
+        let el;
+        if (inp.type === 'choice' && inp.options && inp.options.length) {
+          el = document.createElement('select');
+          inp.options.forEach(o => {
+            const op = document.createElement('option');
+            op.value = o; op.textContent = o;
+            if (o === inp.default) op.selected = true;
+            el.append(op);
+          });
+        } else if (inp.type === 'boolean') {
+          el = document.createElement('select');
+          ['false','true'].forEach(o => {
+            const op = document.createElement('option');
+            op.value = o; op.textContent = o;
+            if (o === (inp.default || 'false')) op.selected = true;
+            el.append(op);
+          });
+        } else if (inp.type === 'environment') {
+          el = document.createElement('input');
+          el.placeholder = '环境名（如 production）';
+          el.value = inp.default || '';
+        } else {
+          el = document.createElement('input');
+          if (inp.default) el.value = inp.default;
+        }
+        el.id = 'in_' + inp.name;
+        el.dataset.type = inp.type;
+        wrap.append(el); card.append(wrap);
+      });
+    } else {
+      const p = document.createElement('p'); p.className = 'muted';
+      p.textContent = '该 workflow 没有 inputs，可直接执行。';
+      card.append(p);
+    }
+
+    const out = document.createElement('div'); out.id = 'omsg';
+    const btn = document.createElement('button'); btn.textContent = '▶ 执行'; btn.style.marginTop = '12px';
+    card.append(out, btn);
+    body.append(card);
+
+    btn.onclick = async () => {
+      out.innerHTML = '';
+      const inputs = {};
+      d.inputs.forEach(inp => {
+        const el = document.getElementById('in_'+inp.name);
+        if (el && el.value !== '') inputs[inp.name] = el.value;
+      });
+      try {
+        const r = await api(`/api/repos/${owner}/${repo}/run`, {
+          method:'POST', headers:{'content-type':'application/json'},
+          body: JSON.stringify({ file: fileName, ref: document.getElementById('ref').value, inputs })
+        });
+        out.append(msg(r.detail ? ('已触发：' + JSON.stringify(r.detail)) : '已触发 ✅', true));
+      } catch(e){ out.append(msg(e.message, false)); }
+    };
+  } catch(e){ body.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- 设置 ---------- */
+async function renderSettings(){
+  state.view = 'settings';
+  app.innerHTML = `<div class="card muted">加载中…</div>`;
+  try {
+    const c = await api('/api/config');
+    app.innerHTML = `
+      <div class="card">
+        <h3>设置</h3>
+        <label>GitHub PAT（需要 repo 权限）</label>
+        <input id="pat" type="password" placeholder="${c.hasPat ? '已设置（留空则不修改）' : 'ghp_...'}" />
+        <label>GitHub 用户名</label>
+        <input id="uname" value="${esc(c.username)}" />
+        <label>GH 邮箱</label>
+        <input id="email" value="${esc(c.email)}" />
+        <label>修改密码（留空则不修改）</label>
+        <input id="pass" type="password" />
+        <div id="smsg"></div>
+        <div class="row" style="margin-top:12px"><button id="save">保存</button></div>
+      </div>`;
+    document.getElementById('save').onclick = async () => {
+      const box = document.getElementById('smsg'); box.innerHTML = '';
+      const patch = {};
+      const pat = document.getElementById('pat').value.trim();
+      const uname = document.getElementById('uname').value.trim();
+      const email = document.getElementById('email').value.trim();
+      const pass = document.getElementById('pass').value;
+      if (pat) patch.pat = pat;
+      if (uname) patch.username = uname;
+      patch.email = email;
+      if (pass) patch.passwd = pass;
+      try {
+        await api('/api/config', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(patch) });
+        box.append(msg('已保存 ✅', true)); setTimeout(renderSettings, 800);
+      } catch(e){ box.append(msg(e.message, false)); }
+    };
+  } catch(e){ app.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+document.querySelectorAll('nav a').forEach(a => a.onclick = () => {
+  document.querySelectorAll('nav a').forEach(x=>x.classList.remove('on'));
+  a.classList.add('on');
+  if (a.dataset.nav === 'settings') renderSettings(); else renderRepos();
+});
+
+boot();
+</script>
+</body>
+</html>
