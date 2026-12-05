@@ -372,9 +372,23 @@ async function renderWorkflow(owner, repo, w){
 
     const refWrap = document.createElement('div');
     refWrap.innerHTML = `<label>分支 (ref)<span class="req">*</span></label>`;
-    const ref = document.createElement('input');
-    ref.id = 'ref'; ref.value = (d.defaultBranch || 'main');
+    const ref = document.createElement('select');
+    ref.id = 'ref';
+    // 先用默认分支兜底占位，随后拉真实分支列表填充成下拉
+    ref.innerHTML = `<option value="${esc(d.defaultBranch||'main')}">${esc(d.defaultBranch||'main')}（默认）</option>`;
     refWrap.append(ref); card.append(refWrap);
+    // 拉分支列表填充下拉（失败则保留默认分支单个选项，不阻塞）
+    ghJson(`/repos/${owner}/${repo}/branches?per_page=100`).then(list => {
+      const arr = Array.isArray(list) ? list : (list.branches || []);
+      if (!arr.length) return;
+      ref.innerHTML = '';
+      arr.forEach(b => {
+        const op = document.createElement('option');
+        op.value = b.name; op.textContent = b.name + (b.name === d.defaultBranch ? '（默认）' : '');
+        if (b.name === d.defaultBranch) op.selected = true;
+        ref.append(op);
+      });
+    }).catch(() => {});
 
     if (d.inputs.length) {
       d.inputs.forEach(inp => {
@@ -511,15 +525,19 @@ async function renderWorkflow(owner, repo, w){
         if (el.value !== '') inputs[inp.name] = el.value;
       });
       if (bad) { out.append(msg('请填写必填字段（标 * ）', false)); return; }
+      const refVal = document.getElementById('ref').value.trim();
+      if (!refVal) { out.append(msg('请先选择分支', false)); return; }
       btn.disabled = true; btn.innerHTML = '<span class="spin"></span>触发中…';
       try {
         const r = await gh(`/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(fileName)}/dispatches`, {
           method:'POST', headers:{'content-type':'application/json'},
-          body: JSON.stringify({ ref: document.getElementById('ref').value.trim(), inputs })
+          body: JSON.stringify({ ref: refVal, inputs })
         });
+        // 注意：GitHub dispatches 对不存在的 ref 也返回 204，接口成功≠真排队了。
+        // 所以成功提示改成"请求已发送"，并提醒到运行记录里确认是否真的出现。
         if (r.ok || r.status === 204) {
-          out.append(msg('已触发，正在跳转运行记录…', true));
-          setTimeout(() => renderRuns(owner, repo), 800);
+          out.append(msg(`已向分支「${refVal}」发送触发请求。GitHub 对错误分支也会返回成功，请到运行记录确认是否已真正开始；若没有，多半是该分支上不存在此 workflow 文件。`, true));
+          setTimeout(() => renderRuns(owner, repo), 1200);
         } else {
           const t = await r.text().catch(()=> '');
           out.append(msg('触发失败 GitHub ' + r.status + (t?('：'+t):''), false));
