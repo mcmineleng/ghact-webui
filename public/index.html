@@ -572,40 +572,133 @@ async function renderRuns(owner, repo){
   load();
 }
 
-/* ---------- 单次运行详情：jobs / steps + 日志 ---------- */
+/* ---------- 单次运行详情：产物下载 + job/step 可展开日志树（gh 风格） ---------- */
+function stepIcon(s){
+  return s.conclusion === 'success' ? '✅' : s.conclusion === 'failure' ? '❌'
+    : s.conclusion === 'skipped' ? '⏭' : s.conclusion === 'cancelled' ? '🚫'
+    : s.status === 'in_progress' ? '🔄' : s.status === 'queued' ? '⏳' : '•';
+}
 async function renderRunDetail(owner, repo, run){
   app.innerHTML = `<div class="card"><a class="muted" id="back" style="cursor:pointer">← 返回运行记录</a>
     <h3 style="margin-top:8px">${esc(run.name||'')} #${run.run_number}</h3>
     <div class="row" style="margin-top:6px">${runBadge(run)}<a class="muted" href="${esc(run.html_url)}" target="_blank" rel="noopener">在 GitHub 打开 ↗</a></div></div>
+    <div class="card"><div class="row"><div class="nm" style="flex:1">📦 产物</div><button class="sec" id="artRefresh">刷新</button></div>
+      <div id="arts"><div class="hint">加载中…</div></div></div>
     <div id="jobs"><div class="skeleton"></div><div class="skeleton"></div></div>`;
   document.getElementById('back').onclick = () => renderRuns(owner, repo);
+
+  // ---- 产物列表 + 下载 ----
+  const loadArts = async () => {
+    const ab = document.getElementById('arts');
+    ab.innerHTML = '<div class="hint">加载中…</div>';
+    try {
+      const ad = await ghJson(`/repos/${owner}/${repo}/actions/runs/${run.id}/artifacts?per_page=100`);
+      const arts = ad.artifacts || [];
+      if (!arts.length) { ab.innerHTML = '<div class="hint">该运行没有产物</div>'; return; }
+      ab.innerHTML = '';
+      arts.forEach(a => {
+        const row = document.createElement('div');
+        row.className = 'step';
+        row.innerHTML = `<span>📄</span><span style="flex:1">${esc(a.name)}</span>
+          <span class="muted">${a.size_in_bytes ? (a.size_in_bytes/1024).toFixed(0)+' KB' : ''}</span>
+          <button class="sec" title="${a.expired ? '已过期' : '下载 zip'}">${a.expired ? '已过期' : '下载'}</button>`;
+        const btn = row.querySelector('button');
+        btn.disabled = !!a.expired;
+        btn.onclick = async () => {
+          btn.disabled = true; btn.textContent = '下载中…';
+          try {
+            const r = await gh(`/repos/${owner}/${repo}/actions/artifacts/${a.id}/zip`);
+            if (!r.ok) throw new Error('GitHub ' + r.status);
+            const blob = await r.blob();
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url; link.download = (a.name || 'artifact') + '.zip';
+            document.body.appendChild(link); link.click(); link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            btn.textContent = '已下载';
+          } catch(e){ btn.textContent = '失败'; alert('产物下载失败：' + e.message); }
+          setTimeout(() => { btn.textContent = '下载'; btn.disabled = false; }, 2000);
+        };
+        ab.append(row);
+      });
+    } catch(e){ ab.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  };
+  document.getElementById('artRefresh').onclick = loadArts;
+  loadArts();
+
+  // ---- jobs → steps → 日志 可展开树 ----
   try {
     const d = await ghJson(`/repos/${owner}/${repo}/actions/runs/${run.id}/jobs?per_page=100`);
     const jobs = d.jobs || [];
     const box = document.getElementById('jobs');
     box.innerHTML = '';
     if (!jobs.length) { box.innerHTML = '<div class="card empty"><div>📭</div><div>该运行暂无 job</div></div>'; return; }
+
+    // 拉取日志文本：stepNum 省略则取整个 job 日志
+    const fetchLog = async (jobId, stepNum) => {
+      const p = stepNum
+        ? `/repos/${owner}/${repo}/actions/jobs/${jobId}/steps/${stepNum}/logs`
+        : `/repos/${owner}/${repo}/actions/jobs/${jobId}/logs`;
+      const r = await gh(p);
+      const txt = await r.text();
+      return r.ok ? (txt || '（空）') : ('拉取失败 GitHub ' + r.status + '\n' + txt);
+    };
+
     jobs.forEach(j => {
       const card = document.createElement('div'); card.className = 'card';
-      const steps = (j.steps || []).map(s => {
-        const ic = s.conclusion === 'success' ? '✅' : s.conclusion === 'failure' ? '❌' : s.conclusion === 'skipped' ? '⏭' : s.status === 'in_progress' ? '🔄' : '•';
-        return `<div class="step"><span>${ic}</span><span>${esc(s.name)}</span></div>`;
-      }).join('');
-      card.innerHTML = `<div class="row"><div class="nm" style="flex:1">${esc(j.name)}</div>${runBadge({status:j.status,conclusion:j.conclusion})}<button class="sec" data-job="${j.id}">查看日志</button></div>
-        <div class="steps">${steps || '<div class="hint">无 step</div>'}</div><pre id="log-${j.id}" class="log" hidden></pre>`;
-      card.querySelector(`[data-job="${j.id}"]`).onclick = async (ev) => {
+      const steps = j.steps || [];
+      const stepsHtml = steps.length ? steps.map(s =>
+        `<div class="step logstep" data-step="${s.number}" style="cursor:pointer">
+           <span>${stepIcon(s)}</span><span style="flex:1">${esc(s.name)}</span>
+           <span class="muted" style="font-size:12px">展开日志 ▾</span>
+         </div>
+         <pre id="log-${j.id}-${s.number}" class="log" hidden></pre>`
+      ).join('') : '<div class="hint">无 step</div>';
+
+      card.innerHTML = `<div class="row jobhead" style="cursor:pointer">
+          <span class="caret" style="transition:transform .15s">▸</span>
+          <div class="nm" style="flex:1">${esc(j.name)}</div>
+          ${runBadge({status:j.status,conclusion:j.conclusion})}
+          <button class="sec" data-joblog="${j.id}">整段日志</button>
+        </div>
+        <div class="steps" hidden>${stepsHtml}</div>
+        <pre id="log-${j.id}" class="log" hidden></pre>`;
+
+      const head = card.querySelector('.jobhead');
+      const stepsBox = card.querySelector('.steps');
+      const caret = card.querySelector('.caret');
+      head.onclick = (ev) => {
+        if (ev.target.closest('[data-joblog]')) return; // 交给整段日志按钮
+        const hidden = stepsBox.hidden;
+        stepsBox.hidden = !hidden;
+        caret.style.transform = hidden ? 'rotate(90deg)' : 'none';
+      };
+
+      // 整段 job 日志
+      card.querySelector(`[data-joblog="${j.id}"]`).onclick = async (ev) => {
+        ev.stopPropagation();
         const pre = card.querySelector('#log-'+j.id);
         const btn = ev.target;
-        if (!pre.hidden) { pre.hidden = true; btn.textContent = '查看日志'; return; }
+        if (!pre.hidden) { pre.hidden = true; btn.textContent = '整段日志'; return; }
         btn.disabled = true; btn.textContent = '加载中…';
-        try {
-          const r = await gh(`/repos/${owner}/${repo}/actions/jobs/${j.id}/logs`);
-          const txt = await r.text();
-          pre.textContent = r.ok ? (txt || '（空）') : ('拉取失败 GitHub ' + r.status + '\n' + txt);
-          pre.hidden = false; btn.textContent = '隐藏日志';
-        } catch(e){ pre.textContent = e.message; pre.hidden = false; btn.textContent = '查看日志'; }
+        try { pre.textContent = await fetchLog(j.id, null); pre.hidden = false; btn.textContent = '隐藏日志'; }
+        catch(e){ pre.textContent = e.message; pre.hidden = false; btn.textContent = '整段日志'; }
         btn.disabled = false;
       };
+
+      // 单步日志
+      card.querySelectorAll('.logstep').forEach(el => {
+        el.onclick = async () => {
+          const sn = el.dataset.step;
+          const pre = card.querySelector('#log-'+j.id+'-'+sn);
+          const hint = el.querySelector('.muted');
+          if (!pre.hidden) { pre.hidden = true; hint.textContent = '展开日志 ▾'; return; }
+          hint.textContent = '加载中…';
+          try { pre.textContent = await fetchLog(j.id, sn); pre.hidden = false; hint.textContent = '收起日志 ▴'; }
+          catch(e){ pre.textContent = e.message; pre.hidden = false; hint.textContent = '展开日志 ▾'; }
+        };
+      });
+
       box.append(card);
     });
   } catch(e){ document.getElementById('jobs').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }

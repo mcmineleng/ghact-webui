@@ -151,15 +151,41 @@ export default {
       // GET/HEAD 无 body；其余原样流式透传
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
       const targetURL = target.toString();
+      // 构造一个「不带鉴权头」的 header 集：GitHub 日志/产物端点会 302 跳转到
+      // Azure/GH 的 SAS 签名 URL，签名走 URL 自带鉴权；若把 Authorization: Bearer
+      // 一起透传过去，blob 存储会优先按头鉴权 → 401 / BlobNotFound。故跟随时必须剥离。
+      const anonHeaders = new Headers(fwd);
+      anonHeaders.delete("authorization");
       try {
-        const r = await fetch(targetURL, {
+        // 先不自动跟随重定向，自己处理 3xx，才能在下一段按目标决定是否带 auth
+        const first = await fetch(targetURL, {
           method: request.method,
           headers: fwd,
           body: hasBody ? request.body : undefined,
-          redirect: "follow",
+          redirect: "manual",
           // @ts-ignore CF 特有：流式上传
           duplex: hasBody ? "half" : undefined,
         });
+
+        // 处理 302/307 等跳转到签名 URL 的情况（日志、产物下载）
+        let r = first;
+        if (
+          first.status === 301 ||
+          first.status === 302 ||
+          first.status === 303 ||
+          first.status === 307 ||
+          first.status === 308
+        ) {
+          const loc = first.headers.get("location");
+          if (loc) {
+            // 签名 URL 可能已带 query，原样取用，不再拼前端 query
+            r = await fetch(loc, {
+              method: "GET",
+              headers: anonHeaders,
+              redirect: "follow",
+            });
+          }
+        }
 
         // 响应头原样回传，剔除 hop-by-hop 与会被重新计算的长度/编码头
         const rh = new Headers();
