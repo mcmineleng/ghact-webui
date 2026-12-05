@@ -73,6 +73,15 @@
   .hero .card{padding:24px}
   .hero h3{font-size:16px;margin-bottom:4px}
   .banner{background:#fff8c5;border:1px solid #ead59a;color:#6e5900;padding:10px 12px;border-radius:6px;font-size:13px;margin-bottom:14px}
+  .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 9px;border-radius:20px;border:1px solid var(--bd);background:#f6f8fa;color:var(--mut);white-space:nowrap}
+  .badge.ok{background:#e6f4ec;color:#1a7f37;border-color:#abdfc2}
+  .badge.err{background:#ffebe9;color:#a40e26;border-color:#ffcecb}
+  .badge.run{background:#ddf4ff;color:#0969da;border-color:#b6e0ff}
+  .steps{margin-top:10px;border-left:2px solid var(--bd2);padding-left:12px}
+  .step{display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0;color:var(--fg)}
+  .step span:first-child{width:16px;text-align:center}
+  pre.log{margin:10px 0 0;background:#f6f8fa;border:1px solid var(--bd);border-radius:6px;padding:12px;
+    font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all;max-height:420px;overflow:auto}
 </style>
 </head>
 <body>
@@ -139,6 +148,86 @@ function reconcile(inputs, tpl){
   });
   return { values, dropped, invalid };
 }
+
+/* ---------- GitHub 透明代理调用 ----------
+   /github_api 后端只注 PAT 后原样转发，method/headers/body/status 全透传。
+   前端负责拼路径、解析响应、拉列表/日志等所有脏活。 */
+async function gh(path, opts){
+  opts = opts || {};
+  const headers = Object.assign({}, opts.headers || {});
+  if (creds().u || creds().p) headers['Authorization'] = authHeader();
+  const r = await fetch('/github_api' + path, Object.assign({}, opts, { headers, credentials:'omit' }));
+  if (r.status === 401) { clearCreds(); renderLogin('登录已失效，请重新登录'); throw new Error('未授权'); }
+  return r;
+}
+async function ghJson(path, opts){
+  const r = await gh(path, opts);
+  const t = await r.text();
+  let d; try { d = t ? JSON.parse(t) : null; } catch(_) { d = t; }
+  if (!r.ok) {
+    const m = (d && typeof d === 'object' && d.message) ? d.message : ('GitHub ' + r.status);
+    throw new Error(m);
+  }
+  return d;
+}
+
+/* 从 workflow yml 解析 on.workflow_dispatch.inputs（浏览器端实现，逻辑与旧后端一致） */
+function parseInputs(yaml){
+  const lines = String(yaml).split(/\r?\n/);
+  let start = -1, baseIndent = 0;
+  for (let i=0;i<lines.length;i++){
+    if (/^\s*workflow_dispatch\s*:\s*$/.test(lines[i])) {
+      start = i; baseIndent = lines[i].match(/^\s*/)[0].length; break;
+    }
+  }
+  if (start === -1) return [];
+  let end = lines.length;
+  for (let i=start+1;i<lines.length;i++){
+    const l = lines[i];
+    if (l.trim() && l.match(/^\s*/)[0].length <= baseIndent) { end = i; break; }
+  }
+  const block = lines.slice(start+1, end);
+  let inpIdx = -1, inpIndent = 0;
+  for (let i=0;i<block.length;i++){
+    if (/^(\s*)inputs\s*:\s*$/.test(block[i])) { inpIdx = i; inpIndent = block[i].match(/^(\s*)/)[1].length; break; }
+  }
+  if (inpIdx === -1) return [];
+  const inputs = []; let cur = null, nameIndent = -1, inOptions = false;
+  for (let i=inpIdx+1;i<block.length;i++){
+    const raw = block[i];
+    if (!raw.trim() || /^\s*#/.test(raw)) continue;
+    const indent = raw.match(/^\s*/)[0].length;
+    if (indent <= inpIndent) break;
+    const listM = raw.match(/^\s*-\s*(.+?)\s*$/);
+    if (listM && inOptions && cur) { cur.options.push(listM[1].replace(/^["']|["']$/g,'')); continue; }
+    const kv = raw.match(/^\s*([\w.-]+)\s*:\s*(.*)$/);
+    if (!kv) continue;
+    const key = kv[1], val = kv[2].replace(/^["']|["']$/g,'').trim();
+    if (nameIndent === -1 || indent <= nameIndent) {
+      cur = { name:key, description:'', required:false, default:'', type:'string', options:[] };
+      inputs.push(cur); nameIndent = indent; inOptions = false;
+      if (val) cur.description = val;
+      continue;
+    }
+    if (!cur) continue;
+    inOptions = false;
+    switch (key) {
+      case 'description': cur.description = val; break;
+      case 'required': cur.required = val === 'true'; break;
+      case 'default': cur.default = val; break;
+      case 'type': cur.type = val || 'string'; break;
+      case 'options':
+        inOptions = true;
+        if (val.startsWith('[')) {
+          cur.options = val.replace(/[\[\]]/g,'').split(',').map(s=>s.trim().replace(/^["']|["']$/g,'')).filter(Boolean);
+          inOptions = false;
+        }
+        break;
+    }
+  }
+  inputs.forEach(inp => { if (inp.type === 'choice' && !inp.default && inp.options.length) inp.default = inp.options[0]; });
+  return inputs;
+}
 function setPatDot(has){
   const d = document.getElementById('patdot');
   d.className = 'dot' + (has ? ' ok' : '');
@@ -204,10 +293,12 @@ async function renderRepos(){
     const l = document.getElementById('list');
     l.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
     try {
-      const d = await api('/api/repos?q=' + encodeURIComponent(q));
+      const repos = await ghJson('/user/repos?per_page=100&sort=updated');
+      const ql = q.trim().toLowerCase();
+      const list = ql ? (repos || []).filter(r => (r.full_name||'').toLowerCase().includes(ql)) : (repos || []);
       l.innerHTML = '';
-      if (!d.repos.length) { l.innerHTML = '<div class="card empty"><div>📦</div><div>没有仓库</div></div>'; return; }
-      d.repos.forEach(r => {
+      if (!list.length) { l.innerHTML = '<div class="card empty"><div>📦</div><div>没有仓库</div></div>'; return; }
+      list.forEach(r => {
         const el = document.createElement('div');
         el.className = 'item';
         el.innerHTML = `<div class="nm">${esc(r.full_name)} ${r.private?'🔒':''}</div>
@@ -225,15 +316,17 @@ async function renderRepos(){
 /* ---------- workflow 列表 ---------- */
 async function renderWorkflows(full){
   const [owner, repo] = full.split('/');
-  app.innerHTML = `<div class="card"><a class="muted" id="back" style="cursor:pointer">← 返回仓库</a><h3 style="margin-top:8px">${esc(full)}</h3></div>
+  app.innerHTML = `<div class="card"><div class="row"><a class="muted" id="back" style="cursor:pointer">← 返回仓库</a><span class="spacer"></span><button class="sec" id="runs">运行记录</button></div><h3 style="margin-top:8px">${esc(full)}</h3></div>
     <div id="list"><div class="skeleton"></div><div class="skeleton"></div></div>`;
   document.getElementById('back').onclick = renderRepos;
+  document.getElementById('runs').onclick = () => renderRuns(owner, repo);
   try {
-    const d = await api(`/api/repos/${owner}/${repo}/workflows`);
+    const d = await ghJson(`/repos/${owner}/${repo}/actions/workflows`);
     const l = document.getElementById('list');
     l.innerHTML = '';
-    if (!d.workflows.length) { l.innerHTML = '<div class="card empty"><div>🛠</div><div>没有找到 workflow</div></div>'; return; }
-    d.workflows.forEach(w => {
+    const wfs = (d.workflows || []);
+    if (!wfs.length) { l.innerHTML = '<div class="card empty"><div>🛠</div><div>没有找到 workflow</div></div>'; return; }
+    wfs.forEach(w => {
       const el = document.createElement('div');
       el.className = 'item';
       el.innerHTML = `<div class="nm">${esc(w.name)}</div><div class="path">${esc(w.path)}</div>`;
@@ -251,7 +344,23 @@ async function renderWorkflow(owner, repo, w){
   document.getElementById('back').onclick = () => renderWorkflows(`${owner}/${repo}`);
   const body = document.getElementById('body');
   try {
-    const d = await api(`/api/repos/${owner}/${repo}/workflow?file=${encodeURIComponent(fileName)}`);
+    // 前端走代理：拉 workflow 元信息 + 默认分支 + 原始 yml，自己解析 inputs
+    const info = await ghJson(`/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(fileName)}`);
+    const repoInfo = await ghJson(`/repos/${owner}/${repo}`).catch(() => ({ default_branch: 'main' }));
+    const defaultBranch = repoInfo.default_branch || 'main';
+    const yml = await gh(`/repos/${owner}/${repo}/contents/${info.path}`, {
+      headers: { accept: 'application/vnd.github.raw+json' },
+    }).then(r => r.text()).catch(() => '');
+    const inputs = parseInputs(yml);
+
+    // 已存模板（D1，仍走后端 /api/templates）
+    let templates = [];
+    try {
+      const td = await api(`/api/templates?repo=${encodeURIComponent(owner+'/'+repo)}&file=${encodeURIComponent(info.path)}`);
+      templates = td.templates || [];
+    } catch(_) {}
+
+    const d = { inputs, templates, defaultBranch, path: info.path };
     body.innerHTML = '';
     const card = document.createElement('div'); card.className = 'card';
 
@@ -398,15 +507,102 @@ async function renderWorkflow(owner, repo, w){
       if (bad) { out.append(msg('请填写必填字段（标 * ）', false)); return; }
       btn.disabled = true; btn.innerHTML = '<span class="spin"></span>触发中…';
       try {
-        const r = await api(`/api/repos/${owner}/${repo}/run`, {
+        const r = await gh(`/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(fileName)}/dispatches`, {
           method:'POST', headers:{'content-type':'application/json'},
-          body: JSON.stringify({ file: fileName, ref: document.getElementById('ref').value.trim(), inputs })
+          body: JSON.stringify({ ref: document.getElementById('ref').value.trim(), inputs })
         });
-        out.append(msg(r.detail ? ('已触发：' + JSON.stringify(r.detail)) : '已触发，可在 Actions 页面查看运行状态', true));
+        if (r.ok || r.status === 204) {
+          out.append(msg('已触发，正在跳转运行记录…', true));
+          setTimeout(() => renderRuns(owner, repo), 800);
+        } else {
+          const t = await r.text().catch(()=> '');
+          out.append(msg('触发失败 GitHub ' + r.status + (t?('：'+t):''), false));
+        }
       } catch(e){ out.append(msg(e.message, false)); }
       btn.disabled = false; btn.textContent = '▶ 执行';
     };
   } catch(e){ body.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- 运行记录列表（正在运行 + 已完成）---------- */
+const RUN_TIP = { queued:['🕒','排队中'], in_progress:['🔄','运行中'], completed:['','已完成'],
+  waiting:['⏳','等待中'], requested:['⏳','请求中'], action_required:['⚠️','需审批'] };
+const CONC_TIP = { success:['✅','成功'], failure:['❌','失败'], cancelled:['⚠️','已取消'],
+  skipped:['⏭','跳过'], timed_out:['❌','超时'], neutral:['•','中性'], action_required:['⚠️','需审批'], stale:['⚠️','过期'] };
+function runBadge(run){
+  if (run.status !== 'completed') {
+    const [ic,tx] = RUN_TIP[run.status] || ['•', run.status];
+    return `<span class="badge run">${ic} ${tx}</span>`;
+  }
+  const [ic,tx] = CONC_TIP[run.conclusion] || ['•', run.conclusion || '完成'];
+  return `<span class="badge ${run.conclusion==='success'?'ok':'err'}">${ic} ${tx}</span>`;
+}
+async function renderRuns(owner, repo){
+  state.view = 'runs';
+  app.innerHTML = `<div class="card"><div class="row"><a class="muted" id="back" style="cursor:pointer">← 返回</a><span class="spacer"></span><button class="sec" id="refresh">刷新</button></div>
+    <h3 style="margin-top:8px">运行记录 · ${esc(owner+'/'+repo)}</h3>
+    <div class="hint">正在运行与已完成的任务都会列出；点任一条查看各 job / step 状态与日志。</div></div>
+    <div id="list"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>`;
+  document.getElementById('back').onclick = () => renderWorkflows(owner+'/'+repo);
+  const load = async () => {
+    const l = document.getElementById('list');
+    l.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
+    try {
+      const d = await ghJson(`/repos/${owner}/${repo}/actions/runs?per_page=30`);
+      const runs = d.workflow_runs || [];
+      l.innerHTML = '';
+      if (!runs.length) { l.innerHTML = '<div class="card empty"><div>📭</div><div>还没有运行记录</div></div>'; return; }
+      runs.forEach(r => {
+        const el = document.createElement('div');
+        el.className = 'item';
+        el.innerHTML = `<div class="row"><div class="nm" style="flex:1">${esc(r.name||'')} <span class="muted">#${r.run_number}</span></div>${runBadge(r)}</div>
+          <div class="path">${esc(r.display_title||r.head_message||'')} · ${esc(r.head_branch||'')} @${esc((r.head_sha||'').slice(0,7))} · ${esc(r.actor?.login||'')} · ${esc(r.created_at||'')}</div>`;
+        el.onclick = () => renderRunDetail(owner, repo, r);
+        l.append(el);
+      });
+    } catch(e){ l.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  };
+  document.getElementById('refresh').onclick = load;
+  load();
+}
+
+/* ---------- 单次运行详情：jobs / steps + 日志 ---------- */
+async function renderRunDetail(owner, repo, run){
+  app.innerHTML = `<div class="card"><a class="muted" id="back" style="cursor:pointer">← 返回运行记录</a>
+    <h3 style="margin-top:8px">${esc(run.name||'')} #${run.run_number}</h3>
+    <div class="row" style="margin-top:6px">${runBadge(run)}<a class="muted" href="${esc(run.html_url)}" target="_blank" rel="noopener">在 GitHub 打开 ↗</a></div></div>
+    <div id="jobs"><div class="skeleton"></div><div class="skeleton"></div></div>`;
+  document.getElementById('back').onclick = () => renderRuns(owner, repo);
+  try {
+    const d = await ghJson(`/repos/${owner}/${repo}/actions/runs/${run.id}/jobs?per_page=100`);
+    const jobs = d.jobs || [];
+    const box = document.getElementById('jobs');
+    box.innerHTML = '';
+    if (!jobs.length) { box.innerHTML = '<div class="card empty"><div>📭</div><div>该运行暂无 job</div></div>'; return; }
+    jobs.forEach(j => {
+      const card = document.createElement('div'); card.className = 'card';
+      const steps = (j.steps || []).map(s => {
+        const ic = s.conclusion === 'success' ? '✅' : s.conclusion === 'failure' ? '❌' : s.conclusion === 'skipped' ? '⏭' : s.status === 'in_progress' ? '🔄' : '•';
+        return `<div class="step"><span>${ic}</span><span>${esc(s.name)}</span></div>`;
+      }).join('');
+      card.innerHTML = `<div class="row"><div class="nm" style="flex:1">${esc(j.name)}</div>${runBadge({status:j.status,conclusion:j.conclusion})}<button class="sec" data-job="${j.id}">查看日志</button></div>
+        <div class="steps">${steps || '<div class="hint">无 step</div>'}</div><pre id="log-${j.id}" class="log" hidden></pre>`;
+      card.querySelector(`[data-job="${j.id}"]`).onclick = async (ev) => {
+        const pre = card.querySelector('#log-'+j.id);
+        const btn = ev.target;
+        if (!pre.hidden) { pre.hidden = true; btn.textContent = '查看日志'; return; }
+        btn.disabled = true; btn.textContent = '加载中…';
+        try {
+          const r = await gh(`/repos/${owner}/${repo}/actions/jobs/${j.id}/logs`);
+          const txt = await r.text();
+          pre.textContent = r.ok ? (txt || '（空）') : ('拉取失败 GitHub ' + r.status + '\n' + txt);
+          pre.hidden = false; btn.textContent = '隐藏日志';
+        } catch(e){ pre.textContent = e.message; pre.hidden = false; btn.textContent = '查看日志'; }
+        btn.disabled = false;
+      };
+      box.append(card);
+    });
+  } catch(e){ document.getElementById('jobs').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
 }
 
 /* ---------- 启动 ---------- */

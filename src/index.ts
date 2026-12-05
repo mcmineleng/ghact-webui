@@ -18,16 +18,6 @@ type Creds = {
   ghUser: string;
 };
 
-type InputDef = {
-  name: string;
-  description: string;
-  required: boolean;
-  default: string;
-  type: string;
-  options: string[];
-};
-
-const GH = "https://api.github.com";
 const UA = "ghact-webui";
 
 /** ============ 机密读取 ============
@@ -65,170 +55,6 @@ function basicAuthOK(request: Request, user: string, pass: string) {
   const i = decoded.indexOf(":");
   if (i < 0) return false;
   return decoded.slice(0, i) === user && decoded.slice(i + 1) === pass;
-}
-
-async function gh(path: string, pat: string, init?: RequestInit) {
-  const res = await fetch(`${GH}${path}`, {
-    ...init,
-    headers: {
-      accept: "application/vnd.github+json",
-      authorization: `Bearer ${pat}`,
-      "user-agent": UA,
-      "x-github-api-version": "2022-11-28",
-      ...(init?.body ? { "content-type": "application/json" } : {}),
-      ...(init?.headers || {}),
-    },
-  });
-  return res;
-}
-
-/** 从 workflow yml 里解析 on.workflow_dispatch.inputs */
-function parseInputs(yaml: string): InputDef[] {
-  const lines = yaml.split(/\r?\n/);
-
-  let start = -1;
-  let baseIndent = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\s*workflow_dispatch\s*:\s*$/.test(lines[i])) {
-      start = i;
-      baseIndent = lines[i].match(/^\s*/)![0].length;
-      break;
-    }
-  }
-  if (start === -1) return [];
-
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    const l = lines[i];
-    if (l.trim() && l.match(/^\s*/)![0].length <= baseIndent) {
-      end = i;
-      break;
-    }
-  }
-  const block = lines.slice(start + 1, end);
-
-  let inpIdx = -1;
-  let inpIndent = 0;
-  for (let i = 0; i < block.length; i++) {
-    if (/^(\s*)inputs\s*:\s*$/.test(block[i])) {
-      inpIdx = i;
-      inpIndent = (block[i].match(/^(\s*)/) as RegExpMatchArray)[1].length;
-      break;
-    }
-  }
-  if (inpIdx === -1) return [];
-
-  const inputs: InputDef[] = [];
-  let cur: InputDef | null = null;
-  let nameIndent = -1;
-  let inOptions = false;
-
-  for (let i = inpIdx + 1; i < block.length; i++) {
-    const raw = block[i];
-    if (!raw.trim() || /^\s*#/.test(raw)) continue;
-    const indent = (raw.match(/^\s*/) as RegExpMatchArray)[0].length;
-    if (indent <= inpIndent) break;
-
-    const listM = raw.match(/^\s*-\s*(.+?)\s*$/);
-    if (listM && inOptions && cur) {
-      cur.options.push(listM[1].replace(/^["']|["']$/g, ""));
-      continue;
-    }
-
-    const kv = raw.match(/^\s*([\w.-]+)\s*:\s*(.*)$/);
-    if (!kv) continue;
-    const key = kv[1];
-    const val = kv[2].replace(/^["']|["']$/g, "").trim();
-
-    if (nameIndent === -1 || indent <= nameIndent) {
-      cur = { name: key, description: "", required: false, default: "", type: "string", options: [] };
-      inputs.push(cur);
-      nameIndent = indent;
-      inOptions = false;
-      if (val) cur.description = val;
-      continue;
-    }
-
-    if (!cur) continue;
-    inOptions = false;
-
-    switch (key) {
-      case "description":
-        cur.description = val;
-        break;
-      case "required":
-        cur.required = val === "true";
-        break;
-      case "default":
-        cur.default = val;
-        break;
-      case "type":
-        cur.type = val || "string";
-        break;
-      case "options":
-        inOptions = true;
-        if (val.startsWith("[")) {
-          cur.options = val
-            .replace(/[\[\]]/g, "")
-            .split(",")
-            .map((s) => s.trim().replace(/^["']|["']$/g, ""))
-            .filter(Boolean);
-          inOptions = false;
-        }
-        break;
-    }
-  }
-
-  for (const inp of inputs) {
-    if (inp.type === "choice" && !inp.default && inp.options.length) {
-      inp.default = inp.options[0];
-    }
-  }
-
-  return inputs;
-}
-
-/** ============ 模板：与 workflow inputs 对账 ============
- * 规则：
- *  - 模板里缺少某个 input：属正常现象，不告警，原样使用 input 自身的默认值
- *  - 模板里多出某个 input（文件已删除该项）：告警，该项不填入
- *  - 模板里某个值不合法（choice 不在 options 内 boolean 非 true/false）：告警，回落到默认值
- */
-function reconcile(inputs: InputDef[], tpl: Record<string, unknown>) {
-  const values: Record<string, string> = {};
-  const dropped: string[] = []; // 文件中已删除
-  const invalid: string[] = []; // 值不合法，已回落默认值
-
-  const known = new Set(inputs.map((i) => i.name));
-
-  for (const [k, v] of Object.entries(tpl)) {
-    if (!known.has(k)) {
-      dropped.push(k);
-      continue;
-    }
-  }
-
-  for (const inp of inputs) {
-    const raw = tpl[inp.name];
-    if (raw === undefined || raw === null || raw === "") {
-      values[inp.name] = inp.default || "";
-      continue;
-    }
-    const s = String(raw);
-    if (inp.type === "choice" && inp.options.length && !inp.options.includes(s)) {
-      invalid.push(inp.name);
-      values[inp.name] = inp.default || "";
-      continue;
-    }
-    if (inp.type === "boolean" && s !== "true" && s !== "false") {
-      invalid.push(inp.name);
-      values[inp.name] = inp.default || "false";
-      continue;
-    }
-    values[inp.name] = s;
-  }
-
-  return { values, dropped, invalid };
 }
 
 function safeParseTemplate(text: string): Record<string, unknown> {
@@ -270,6 +96,67 @@ export default {
 
     if (path === "/api/me") {
       return json({ ok: true, user: creds.user, hasPat: true });
+    }
+
+    // ---- /github_api/* ：带 PAT 的透明反向代理到 api.github.com ----
+    // 前端负责拼路径、解析响应、拉列表/日志等一切脏活；
+    // 后端只做三件事：鉴权已过 → 注入 PAT → method/headers/body/status 原样透传。
+    // 不做重定向，worker 代发代收；不是 SSE，需要实时由前端自行轮询。
+    if (path === "/github_api" || path.startsWith("/github_api/")) {
+      const sub = path.slice("/github_api".length); // 可能 "" 或 "/..."
+      const target = new URL(`https://api.github.com${sub || ""}`);
+      target.search = url.search; // 原样透传 query
+
+      // 透传前端 headers，只替换鉴权头 + 兜底 UA；剔除 hop-by-hop / host
+      const hop = new Set([
+        "host",
+        "authorization",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailers",
+        "upgrade",
+      ]);
+      const fwd = new Headers();
+      request.headers.forEach((v, k) => {
+        if (!hop.has(k.toLowerCase())) fwd.set(k, v);
+      });
+      fwd.set("authorization", `Bearer ${creds.pat}`);
+      if (!fwd.has("user-agent")) fwd.set("user-agent", UA);
+      if (!fwd.has("accept")) fwd.set("accept", "application/vnd.github+json");
+
+      // GET/HEAD 无 body；其余原样流式透传
+      const hasBody = request.method !== "GET" && request.method !== "HEAD";
+      try {
+        const r = await fetch(target.toString(), {
+          method: request.method,
+          headers: fwd,
+          body: hasBody ? request.body : undefined,
+          redirect: "follow",
+          // @ts-ignore CF 特有：流式上传
+          duplex: hasBody ? "half" : undefined,
+        });
+
+        // 响应头原样回传，剔除 hop-by-hop 与会被重新计算的长度/编码头
+        const rh = new Headers();
+        const skipRes = new Set([
+          "content-encoding",
+          "content-length",
+          "transfer-encoding",
+          "connection",
+          "keep-alive",
+        ]);
+        r.headers.forEach((v, k) => {
+          if (!skipRes.has(k.toLowerCase())) rh.set(k, v);
+        });
+        return new Response(r.body, { status: r.status, statusText: r.statusText, headers: rh });
+      } catch (e: any) {
+        return json({ error: `proxy: ${String(e?.message || e)}` }, 502);
+      }
     }
 
     // ---- 模板列表？repo & file ----
@@ -333,88 +220,6 @@ export default {
       } catch (e: any) {
         return json({ error: String(e?.message || e) }, 500);
       }
-    }
-
-    // ---- 仓库列表 ----
-    if (path === "/api/repos") {
-      const q = url.searchParams.get("q") || "";
-      const r = await gh("/user/repos?per_page=100&sort=updated", creds.pat);
-      if (!r.ok) return json({ error: `GitHub: ${r.status}` }, r.status);
-      let repos = (await r.json()) as any[];
-      if (q) repos = repos.filter((x) => x.full_name.toLowerCase().includes(q.toLowerCase()));
-      return json({
-        repos: repos.map((x) => ({
-          full_name: x.full_name,
-          private: x.private,
-          default_branch: x.default_branch,
-          description: x.description,
-        })),
-      });
-    }
-
-    // ---- 某仓库的 workflows ----
-    const mWf = path.match(/^\/api\/repos\/([^/]+)\/([^/]+)\/workflows$/);
-    if (mWf) {
-      const [, owner, repo] = mWf;
-      const r = await gh(`/repos/${owner}/${repo}/actions/workflows`, creds.pat);
-      if (!r.ok) return json({ error: `GitHub: ${r.status}` }, r.status);
-      const data = (await r.json()) as any;
-      return json({
-        workflows: data.workflows.map((w: any) => ({ id: w.id, name: w.name, path: w.path, state: w.state })),
-      });
-    }
-
-    // ---- workflow 详情（解析 inputs，并附带可用模板）----
-    const mDetail = path.match(/^\/api\/repos\/([^/]+)\/([^/]+)\/workflow$/);
-    if (mDetail) {
-      const [, owner, repo] = mDetail;
-      const file = url.searchParams.get("file") || "";
-      const r = await gh(`/repos/${owner}/${repo}/actions/workflows/${file}`, creds.pat);
-      if (!r.ok) return json({ error: `GitHub: ${r.status}` }, r.status);
-      const info = (await r.json()) as any;
-      const c = await gh(`/repos/${owner}/${repo}/contents/${info.path}`, creds.pat, {
-        headers: { accept: "application/vnd.github.raw+json" },
-      });
-      const yaml = c.ok ? await c.text() : "";
-      const inputs = parseInputs(yaml);
-
-      let templates: Array<{ id: number; name: string; template: Record<string, unknown> }> = [];
-      try {
-        const { results } = await env.DB.prepare(
-          "SELECT id, template, updated_at FROM templates WHERE repo = ? AND file = ? ORDER BY id DESC",
-        )
-          .bind(`${owner}/${repo}`, info.path)
-          .all<{ id: number; template: string; updated_at: string }>();
-        templates = (results || []).map((t) => ({
-          id: t.id,
-          name: t.updated_at,
-          template: safeParseTemplate(t.template),
-        }));
-      } catch {
-        /* 模板读取失败不阻塞主流程 */
-      }
-
-      return json({ name: info.name, path: info.path, inputs, templates });
-    }
-
-    // ---- 触发 ----
-    const mRun = path.match(/^\/api\/repos\/([^/]+)\/([^/]+)\/run$/);
-    if (mRun && request.method === "POST") {
-      const [, owner, repo] = mRun;
-      const body = (await request.json().catch(() => null)) as {
-        file?: string;
-        ref?: string;
-        inputs?: Record<string, string>;
-      } | null;
-      if (!body?.file) return json({ error: "缺少 file" }, 400);
-      const ref = body.ref || "main";
-      const r = await gh(`/repos/${owner}/${repo}/actions/workflows/${body.file}/dispatches`, creds.pat, {
-        method: "POST",
-        body: JSON.stringify({ ref, inputs: body.inputs || {} }),
-      });
-      if (r.status === 204) return json({ ok: true });
-      if (r.status === 200) return json({ ok: true, detail: await r.json() });
-      return json({ error: `GitHub: ${r.status}`, detail: await r.text() }, r.status);
     }
 
     return json({ error: "not found" }, 404);
