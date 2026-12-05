@@ -11,19 +11,25 @@ import worker from "../src/index";
 // `Request` to pass to `worker.fetch()`.
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
-describe("Hello World worker", () => {
-	it("responds with Hello World! (unit style)", async () => {
-		const request = new IncomingRequest("http://example.com");
-		// Create an empty context to pass to `worker.fetch()`.
+describe("页面访问（无需鉴权）", () => {
+	it("根路径直接返回 HTML，不出现 401（单元风格）", async () => {
+		const request = new IncomingRequest("http://example.com/");
 		const ctx = createExecutionContext();
 		const response = await worker.fetch(request, env, ctx);
-		// Wait for all `Promise`s passed to `ctx.waitUntil()` to settle before running test assertions
 		await waitOnExecutionContext(ctx);
-		expect(await response.text()).toMatchInlineSnapshot(`"Hello World!"`);
+		expect(response.status).not.toBe(401);
 	});
 
-	it("responds with Hello World! (integration style)", async () => {
-		const response = await SELF.fetch("https://example.com");
-		expect(await response.text()).toMatchInlineSnapshot(`"Hello World!"`);
+	it("根路径不带 WWW-Authenticate，浏览器不会弹原生登录框（集成风格）", async () => {
+		const response = await SELF.fetch("https://example.com/");
+		expect(response.headers.get("WWW-Authenticate")).toBeNull();
+	});
+});
+
+describe("API 鉴权", () => {
+	it("未带凭证访问 /api/config 返回 401 JSON 且不触发原生弹窗", async () => {
+		const response = await SELF.fetch("https://example.com/api/config");
+		expect(response.status).toBe(401);
+		expect(response.headers.get("WWW-Authenticate")).toBeNull();
 	});
 });

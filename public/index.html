@@ -6,304 +6,312 @@
 <title>GitHub Workflow Dispatch</title>
 <style>
   :root{
-    --bg:#0b0f16; --bg2:#0d1117; --card:#131924; --card2:#182030;
-    --bd:#232c3b; --bd2:#303d52;
-    --fg:#e8edf5; --mut:#8b97aa; --dim:#65718a;
-    --acc:#3fb950; --acc2:#2ea043; --blue:#58a6ff; --pur:#bc8cff; --yel:#e3b341; --red:#f85149;
-    --r:12px; --rs:8px;
-    --sh:0 1px 2px rgba(0,0,0,.3),0 8px 24px -12px rgba(0,0,0,.5);
-    --ring:0 0 0 3px rgba(88,166,255,.18);
+    --bg:#f6f8fa; --card:#ffffff; --bd:#d0d7de; --bd-soft:#e6e9ee;
+    --fg:#1f2328; --mut:#656d76; --acc:#1f883d; --acc-h:#1a7f37;
+    --blue:#0969da; --blue-soft:#ddf4ff; --red:#cf222e; --red-soft:#ffebe9;
+    --grn-soft:#dafbe1; --yel:#9a6700; --yel-soft:#fff8c5;
+    --sh:0 1px 2px rgba(31,35,40,.04),0 3px 12px rgba(31,35,40,.06);
+    --sh-h:0 4px 16px rgba(31,35,40,.10);
+    --r:10px;
   }
   *{box-sizing:border-box}
-  html,body{min-height:100%}
+  html,body{height:100%}
   body{
-    margin:0; font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-    color:var(--fg);
-    background:
-      radial-gradient(1100px 520px at 12% -8%, rgba(88,166,255,.10), transparent 60%),
-      radial-gradient(900px 460px at 92% 0%, rgba(188,140,255,.08), transparent 55%),
-      var(--bg);
+    margin:0; font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg); color:var(--fg);
+    background-image:radial-gradient(900px 400px at 12% -8%,#eaf1ff 0%,transparent 60%),
+                     radial-gradient(700px 340px at 92% 0%,#f2f7ff 0%,transparent 55%);
+    background-attachment:fixed;
     -webkit-font-smoothing:antialiased;
   }
-  ::selection{background:rgba(88,166,255,.3)}
-  :focus-visible{outline:none;box-shadow:var(--ring)}
-  ::-webkit-scrollbar{width:10px;height:10px}
-  ::-webkit-scrollbar-thumb{background:var(--bd2);border-radius:8px;border:2px solid var(--bg)}
-  ::-webkit-scrollbar-track{background:transparent}
+  a{color:var(--blue)}
+  code{background:var(--bg);border:1px solid var(--bd-soft);border-radius:5px;padding:1px 5px;font-size:12px}
 
-  /* ---------- Header ---------- */
+  /* ---------- 顶栏 ---------- */
   header{
-    position:sticky;top:0;z-index:50;
-    display:flex;gap:14px;align-items:center;
-    padding:12px 20px;
-    background:rgba(11,15,22,.78);
-    backdrop-filter:blur(14px) saturate(1.3);
-    -webkit-backdrop-filter:blur(14px) saturate(1.3);
+    position:sticky;top:0;z-index:20;
+    display:flex;gap:14px;align-items:center;flex-wrap:wrap;
+    padding:11px 20px;
+    background:rgba(255,255,255,.82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
     border-bottom:1px solid var(--bd);
   }
   .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px;letter-spacing:.2px}
-  .brand .logo{
-    display:grid;place-items:center;width:26px;height:26px;border-radius:7px;
-    background:linear-gradient(135deg,var(--acc),var(--acc2));
-    color:#04140a;font-size:14px;box-shadow:0 2px 10px -2px rgba(63,185,80,.55);
+  .logo{
+    width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:#fff;font-size:13px;
+    background:linear-gradient(135deg,#1f883d,#0969da);box-shadow:0 2px 6px rgba(9,105,218,.28)
   }
-  .brand .grad{background:linear-gradient(90deg,#fff,#9ecbff);-webkit-background-clip:text;background-clip:text;color:transparent}
-  nav{display:flex;gap:4px;margin-left:8px}
+  nav{display:flex;gap:2px;margin-left:6px}
   nav a{
-    position:relative;color:var(--mut);text-decoration:none;cursor:pointer;
-    padding:6px 12px;border-radius:999px;font-size:13px;font-weight:500;
-    transition:color .18s,background .18s;
+    color:var(--mut);text-decoration:none;cursor:pointer;
+    padding:5px 11px;border-radius:999px;font-size:13px;transition:.15s
   }
-  nav a:hover{color:var(--fg);background:rgba(255,255,255,.045)}
-  nav a.on{color:var(--fg);background:rgba(88,166,255,.12)}
-  nav a.on::after{
-    content:"";position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);
-    width:16px;height:2px;border-radius:2px;background:var(--blue);
-  }
-  .hspacer{flex:1}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);box-shadow:0 0 8px currentColor}
-  .dot.ok{color:var(--acc);background:var(--acc)}
-  .dot.bad{color:var(--red);background:var(--red)}
+  nav a:hover{background:var(--bg);color:var(--fg)}
+  nav a.on{background:var(--fg);color:#fff;font-weight:600}
+  .spacer{flex:1}
+  .dot{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--mut);padding:3px 9px;border:1px solid var(--bd);border-radius:999px;background:#fff}
+  .dot i{width:7px;height:7px;border-radius:50%;background:var(--bd);display:block}
+  .dot.g i{background:var(--acc);box-shadow:0 0 0 3px var(--grn-soft)}
+  .linkbtn{background:none;border:0;color:var(--mut);cursor:pointer;font:inherit;font-size:12px;padding:3px 6px;border-radius:5px}
+  .linkbtn:hover{color:var(--red);background:var(--red-soft)}
 
-  /* ---------- Layout ---------- */
-  main{max-width:900px;margin:0 auto;padding:26px 20px 60px}
+  main{max-width:920px;margin:0 auto;padding:22px 20px 60px}
+
+  /* ---------- 卡片 ---------- */
   .card{
-    position:relative;
-    background:linear-gradient(180deg,var(--card2),var(--card));
-    border:1px solid var(--bd);border-radius:var(--r);
-    padding:18px;margin-bottom:14px;box-shadow:var(--sh);
+    background:var(--card);border:1px solid var(--bd);border-radius:var(--r);
+    padding:18px;margin-bottom:14px;box-shadow:var(--sh)
   }
-  .card.pad-lg{padding:22px}
-  h3{margin:0 0 10px;font-size:16px;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
-  h3 .tag{
-    font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;
-    background:rgba(88,166,255,.14);color:var(--blue);letter-spacing:.4px;
-  }
+  .card.tight{padding:14px 16px}
+  h3{margin:0 0 10px;font-size:15px;letter-spacing:.2px}
+  .muted{color:var(--mut)}
+  .tiny{font-size:12px}
+  .path{font-size:12px;color:var(--mut);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
 
-  /* ---------- Controls ---------- */
-  label{display:block;margin:14px 0 6px;color:var(--mut);font-size:12.5px;font-weight:500;letter-spacing:.2px}
-  label .req{color:var(--red);margin-left:2px}
-  label .hint{color:var(--dim);font-weight:400}
-  input,select,textarea,button{font:inherit}
-  input,select,textarea{
-    width:100%;padding:9px 12px;border-radius:var(--rs);
-    border:1px solid var(--bd2);background:#0a0e15;color:var(--fg);
-    transition:border-color .16s,box-shadow .16s,background .16s;
+  /* ---------- 表单 ---------- */
+  label{display:block;margin:12px 0 5px;color:var(--mut);font-size:12.5px;font-weight:500}
+  .req{color:var(--red);margin-left:2px}
+  .hint{font-size:11.5px;color:var(--mut);margin-top:5px;line-height:1.45}
+  input,select{
+    width:100%;font:inherit;font-size:13px;padding:8px 11px;
+    border:1px solid var(--bd);border-radius:7px;background:#fff;color:var(--fg);
+    transition:border-color .15s,box-shadow .15s
   }
-  input::placeholder,textarea::placeholder{color:var(--dim)}
-  input:hover,select:hover,textarea:hover{border-color:#3c4a61}
-  input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:var(--ring)}
+  input:focus,select:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 3px rgba(9,105,218,.13)}
   select{
     appearance:none;cursor:pointer;
-    background-image:linear-gradient(45deg,transparent 50%,var(--mut) 50%),linear-gradient(135deg,var(--mut) 50%,transparent 50%);
-    background-position:calc(100% - 17px) 51%,calc(100% - 12px) 51%;
-    background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:30px;
+    background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 5l3 3 3-3' stroke='%23656d76' stroke-width='1.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 10px center;padding-right:26px
   }
-  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-  .row.tight{gap:8px}
+  .searchwrap{position:relative;flex:1;min-width:180px}
+  .searchwrap svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.45;pointer-events:none}
+  .searchwrap input{padding-left:30px}
+  .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
   button{
-    position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;
-    padding:9px 16px;border-radius:var(--rs);border:1px solid transparent;cursor:pointer;
-    font-weight:600;font-size:13.5px;letter-spacing:.2px;
-    background:linear-gradient(180deg,var(--acc),var(--acc2));color:#04140a;
-    border-color:#2b7a3b;
-    box-shadow:0 1px 0 rgba(255,255,255,.12) inset,0 4px 14px -6px rgba(63,185,80,.6);
-    transition:transform .12s,filter .16s,box-shadow .16s;
+    font:inherit;font-size:13px;font-weight:600;padding:8px 14px;
+    border:1px solid var(--acc);border-radius:7px;background:var(--acc);color:#fff;
+    cursor:pointer;transition:.15s;display:inline-flex;align-items:center;gap:6px;white-space:nowrap
   }
-  button:hover:not(:disabled){filter:brightness(1.08)}
-  button:active:not(:disabled){transform:translateY(1px)}
-  button:disabled{opacity:.55;cursor:not-allowed}
-  button.sec{
-    background:linear-gradient(180deg,#232b3a,#1b2230);color:var(--fg);
-    border-color:var(--bd2);box-shadow:0 1px 0 rgba(255,255,255,.05) inset;
-  }
-  button.sec:hover:not(:disabled){background:linear-gradient(180deg,#2a3446,#212a39)}
-  button.gho{background:transparent;border-color:var(--bd2);color:var(--mut)}
-  button.gho:hover:not(:disabled){color:var(--fg);border-color:#3c4a61}
-  .search{position:relative;flex:1}
-  .search input{padding-left:34px}
-  .search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);opacity:.5;pointer-events:none}
-  .spin{
-    width:14px;height:14px;border-radius:50%;
-    border:2px solid rgba(88,166,255,.25);border-top-color:var(--blue);
-    animation:sp .7s linear infinite;
-  }
+  button:hover:not(:disabled){background:var(--acc-h);border-color:var(--acc-h)}
+  button:disabled{opacity:.62;cursor:not-allowed}
+  button.sec{background:#fff;border-color:var(--bd);color:var(--fg);font-weight:500}
+  button.sec:hover:not(:disabled){background:var(--bg)}
+  button.gho{background:transparent;border-color:transparent;color:var(--mut);font-weight:500;padding:5px 8px}
+  button.gho:hover:not(:disabled){background:var(--bg);color:var(--fg)}
+  .spin{width:13px;height:13px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:sp .6s linear infinite}
+  button.sec .spin{border-color:var(--bd-soft);border-top-color:var(--blue)}
   @keyframes sp{to{transform:rotate(360deg)}}
 
-  /* ---------- List items ---------- */
+  /* ---------- 列表项 ---------- */
   .item{
-    position:relative;padding:13px 15px;
-    border:1px solid var(--bd);border-radius:var(--rs);
-    background:linear-gradient(180deg,rgba(255,255,255,.018),transparent);
-    margin-bottom:8px;cursor:pointer;overflow:hidden;
-    transition:border-color .16s,transform .12s,background .16s;
+    position:relative;display:flex;justify-content:space-between;gap:10px;align-items:center;
+    padding:12px 14px;border:1px solid var(--bd-soft);border-radius:8px;margin-bottom:8px;
+    cursor:pointer;background:#fff;transition:.16s
   }
-  .item::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--blue);opacity:0;transition:opacity .16s}
-  .item:hover{border-color:var(--bd2);background:linear-gradient(180deg,rgba(88,166,255,.06),transparent);transform:translateY(-1px)}
+  .item:hover{border-color:#a9b4c2;box-shadow:var(--sh-h);transform:translateY(-1px)}
+  .item:hover .arrow{opacity:1;transform:translateX(0)}
+  .item::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--blue);opacity:0;transition:.16s}
   .item:hover::before{opacity:1}
-  .item .t{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13.5px}
-  .item .t .lock{font-size:11px;color:var(--yel)}
-  .item .path{font-size:12px;color:var(--mut);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .item .chev{position:absolute;right:13px;top:50%;transform:translateY(-50%);color:var(--dim);opacity:0;transition:.16s}
-  .item:hover .chev{opacity:1;right:11px}
-  .mtag{font-size:10.5px;padding:1px 6px;border-radius:999px;border:1px solid var(--bd2);color:var(--dim);letter-spacing:.3px}
+  .arrow{color:var(--mut);opacity:0;transform:translateX(-3px);transition:.16s;font-size:14px}
+  .badge{font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--bd);color:var(--mut);background:var(--bg);margin-left:6px;vertical-align:middle}
 
-  .back{
-    display:inline-flex;align-items:center;gap:5px;cursor:pointer;
-    color:var(--mut);font-size:12.5px;text-decoration:none;transition:color .16s,gap .16s;
-  }
-  .back:hover{color:var(--blue);gap:7px}
-  .crumbs{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim);margin-bottom:9px;flex-wrap:wrap}
-  .crumbs b{color:var(--fg);font-weight:600}
-  .crumbs span{opacity:.5}
+  /* ---------- 提示 ---------- */
+  .msg{display:flex;gap:7px;padding:9px 11px;border-radius:7px;margin:10px 0;font-size:13px;border:1px solid}
+  .ok{background:var(--grn-soft);border-color:#a2e4b8;color:#146c2e}
+  .err{background:var(--red-soft);border-color:#ffc2bd;color:#a40e17}
+  .warn{background:var(--yel-soft);border-color:#f0e09a;color:var(--yel)}
 
-  /* ---------- Feedback ---------- */
-  .msg{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:var(--rs);margin:10px 0;font-size:13px;border:1px solid}
-  .msg.ok{background:rgba(63,185,80,.10);border-color:rgba(63,185,80,.32);color:#7ee2a0}
-  .msg.err{background:rgba(248,81,73,.10);border-color:rgba(248,81,73,.32);color:#ff9a94}
-  .muted{color:var(--mut)}
-  .dim{color:var(--dim)}
-  code{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:rgba(255,255,255,.06);padding:1.5px 5px;border-radius:4px;color:#c9d5e8}
-  .loading{display:flex;align-items:center;gap:10px;color:var(--mut);padding:6px 2px}
-  .empty{text-align:center;padding:34px 16px;color:var(--dim)}
-  .empty .ic{font-size:26px;opacity:.45;margin-bottom:8px}
-  .fade{animation:fade .28s ease both}
-  @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .empty{text-align:center;padding:34px 16px;color:var(--mut);border:1px dashed var(--bd);border-radius:var(--r);background:#fff}
+  .empty .ico{font-size:26px;display:block;margin-bottom:8px;opacity:.55}
+  .sk{padding:12px 14px;border:1px solid var(--bd-soft);border-radius:8px;margin-bottom:8px;background:linear-gradient(90deg,#f6f8fa 25%,#eef1f5 37%,#f6f8fa 63%);background-size:400% 100%;animation:sh 1.3s ease-in-out infinite}
+  @keyframes sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
 
-  /* ---------- Init / login ---------- */
-  .wrap-narrow{max-width:420px;margin:8vh auto 0}
-  .brand-hero{text-align:center;margin-bottom:22px}
-  .brand-hero .logo{
-    display:grid;place-items:center;width:46px;height:46px;margin:0 auto 12px;border-radius:12px;
-    background:linear-gradient(135deg,var(--acc),var(--acc2));color:#04140a;font-size:22px;
-    box-shadow:0 6px 22px -6px rgba(63,185,80,.6);
-  }
-  .brand-hero h1{margin:0 0 6px;font-size:19px}
-  .brand-hero p{margin:0;color:var(--dim);font-size:12.5px}
-  .note{
-    margin-top:12px;padding:10px 12px;border-radius:var(--rs);
-    background:rgba(227,179,65,.08);border:1px solid rgba(227,179,65,.26);
-    color:#e8c887;font-size:12px;line-height:1.6;
+  .hero{max-width:400px;margin:6vh auto 0}
+  .brandbig{display:flex;align-items:center;gap:11px;justify-content:center;font-size:19px;font-weight:700;margin-bottom:6px}
+  .brandbig .logo{width:32px;height:32px;font-size:15px;border-radius:8px}
+
+  .fade{animation:fd .26s ease-out}
+  @keyframes fd{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  @media (max-width:560px){
+    header{padding:10px 14px} main{padding:16px 14px 50px}
+    .spacer{display:none} nav{margin-left:0}
   }
 </style>
 </head>
 <body>
-<header id="hdr" hidden>
-  <div class="brand">
-    <span class="logo">⚡</span>
-    <span class="grad">GH Dispatch</span>
-  </div>
+<header>
+  <div class="brand"><span class="logo">⚡</span><span>GH Dispatch</span></div>
   <nav>
     <a data-nav="repos" class="on">仓库</a>
     <a data-nav="settings">设置</a>
   </nav>
-  <div class="hspacer"></div>
-  <span class="dot" id="dot" title="PAT 状态"></span>
+  <div class="spacer"></div>
+  <span class="dot" id="patdot"><i></i><span>PAT 状态</span></span>
+  <button class="gho" id="logout" title="清除本地登录">退出</button>
 </header>
 <main id="app"></main>
 
 <script>
 const app = document.getElementById('app');
-let state = { view: 'repos', repo: null, file: null, q: '' };
-
-const api = async (path, opts) => {
-  const r = await fetch(path, { credentials: 'include', ...opts });
-  const ct = r.headers.get('content-type') || '';
-  const data = ct.includes('json') ? await r.json() : await r.text();
-  if (!r.ok) throw new Error(typeof data === 'string' ? data : (data.error || ('HTTP ' + r.status)));
-  return data;
-};
+let state = { view:'repos', q:'' };
+const LS = { user:'ghdispatch.user', pass:'ghdispatch.pass' };
+const creds = () => ({ user: localStorage.getItem(LS.user)||'', pass: localStorage.getItem(LS.pass)||'' });
+const saveCreds = (u,p) => { localStorage.setItem(LS.user,u); localStorage.setItem(LS.pass,p); };
+const clearCreds = () => { localStorage.removeItem(LS.user); localStorage.removeItem(LS.pass); };
+const hdr = () => ({ authorization: 'Basic ' + btoa((creds().user+':'+creds().pass)) });
 
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-function msg(text, ok){ const d=document.createElement('div'); d.className='msg '+(ok?'ok':'err'); d.textContent=(ok?'✓ ':'⚠ ')+text; return d; }
-function loading(t){ return `<div class="loading"><span class="spin"></span><span>${esc(t||'加载中…')}</span></div>`; }
-function empty(ic,t){ return `<div class="empty"><div class="ic">${ic}</div>${esc(t)}</div>`; }
-function setView(name){
-  document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('on', x.dataset.nav===name));
-}
-function showHeader(v){ document.getElementById('hdr').hidden = !v; }
-function setDot(ok){ const d=document.getElementById('dot'); d.className='dot'+(ok===undefined?'':(ok?' ok':' bad')); }
 
-/* ---------- 初始化检查 ---------- */
-async function boot(){
-  try {
-    const cfg = await api('/api/config');
-    setDot(!!cfg.hasPat);
-    if (!cfg.initialized) return renderInit();
-  } catch(e) {
-    showHeader(false);
-    return renderInit(); // 401：还没初始化
-  }
-  showHeader(true);
-  renderRepos();
+async function api(path, opts={}){
+  const r = await fetch(path, { ...opts, headers: { ...hdr(), ...(opts.headers||{}) } });
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (r.status === 401){ clearCreds(); location.reload(); throw new Error('登录已失效，请重新登录'); }
+  if (!r.ok) throw new Error(typeof data === 'string' ? data : (data.error || ('HTTP ' + r.status)));
+  return data;
 }
 
-function renderInit(){
-  showHeader(false);
+function msg(text, kind='err'){ const d=document.createElement('div'); d.className='msg '+kind; d.textContent=(kind==='ok'?'✓ ':(kind==='warn'?'⚠ ':'⚠ '))+text; return d; }
+function setPatDot(has){
+  const el = document.getElementById('patdot');
+  el.className = 'dot' + (has ? ' g' : '');
+  el.querySelector('span').textContent = has ? 'PAT 已配置' : '未设置 PAT';
+}
+function loading(el, text='加载中…'){ el.innerHTML = '<div class="sk"></div><div class="sk"></div><div class="sk"></div>'; el.dataset.placeholder = text; }
+function empty(ico, text){ return '<div class="empty"><span class="ico">'+ico+'</span>'+esc(text)+'</div>'; }
+function paint(el, html){ el.className=''; el.innerHTML=html; el.classList.add('fade'); }
+
+/* ---------- 登录 ---------- */
+function renderLogin(){
+  document.querySelector('nav').style.visibility='hidden';
+  document.getElementById('logout').style.visibility='hidden';
   app.innerHTML = `
-    <div class="wrap-narrow fade">
-      <div class="brand-hero">
-        <div class="logo">⚡</div>
-        <h1>首次设置访问密码</h1>
-        <p>设置完成后，登录用户名固定为 <code>user</code></p>
-      </div>
-      <div class="card pad-lg">
-        <label>密码 <span class="req">*</span></label>
-        <input id="iu" type="password" placeholder="至少 6 位" autocomplete="new-password" />
-        <label>确认密码 <span class="req">*</span></label>
-        <input id="ip" type="password" placeholder="再输入一次" autocomplete="new-password" />
-        <div id="imsg"></div>
-        <div class="row" style="margin-top:16px"><button id="ibtn" style="flex:1">设置密码并进入</button></div>
-        <div class="note">两栏请填写<strong>相同</strong>的值，作为密码确认。此密码同时用于保护本面板与 GitHub PAT。</div>
-      </div>
+    <div class="card hero">
+      <div class="brandbig"><span class="logo">⚡</span><span>GH Dispatch</span></div>
+      <p class="muted tiny" style="text-align:center;margin:0 0 16px">登录以继续管理 GitHub Actions</p>
+      <label>用户名</label>
+      <input id="lu" autocomplete="username" placeholder="你设置的用户名" />
+      <label>密码</label>
+      <input id="lp" type="password" autocomplete="current-password" placeholder="••••••••" />
+      <div id="lmsg"></div>
+      <div class="row" style="margin-top:14px"><button id="lbtn" style="flex:1;justify-content:center">登录</button></div>
+      <p class="hint" style="text-align:center">首次使用请到 <a id="linit">初始化页面</a> 设置账号</p>
     </div>`;
-  document.getElementById('ibtn').onclick = async () => {
-    const u = document.getElementById('iu').value, p = document.getElementById('ip').value;
-    const box = document.getElementById('imsg'); box.innerHTML = '';
-    const btn = document.getElementById('ibtn');
-    if (!p || p.length < 6) { box.append(msg('密码至少 6 位', false)); return; }
-    if (u !== p) { box.append(msg('两栏必须相同', false)); return; }
-    btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 设置中…';
-    try {
-      const r = await fetch('/api/init', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ username:u, passwd:p }) });
-      const d = await r.json();
-      if (!r.ok || !d.ok) { box.append(msg(d.error || '失败', false)); btn.disabled=false; btn.textContent='设置密码并进入'; return; }
-      box.append(msg('设置成功，请用 user / 你的密码重新登录', true));
-      setTimeout(()=>location.reload(), 1200);
-    } catch(e){ box.append(msg(e.message, false)); btn.disabled=false; btn.textContent='设置密码并进入'; }
+  document.getElementById('linit').onclick = (e)=>{ e.preventDefault(); renderInit(); };
+  const go = async ()=>{
+    const u = document.getElementById('lu').value.trim(), p = document.getElementById('lp').value;
+    const box = document.getElementById('lmsg'); box.innerHTML='';
+    const btn = document.getElementById('lbtn');
+    if (!u || !p){ box.append(msg('用户名和密码都不能为空')); return; }
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>登录中…';
+    try{
+      const r = await fetch('/api/config', { headers: { authorization: 'Basic ' + btoa(u+':'+p) } });
+      if (r.status === 401) throw new Error('用户名或密码错误');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      saveCreds(u,p);
+      document.querySelector('nav').style.visibility='';
+      document.getElementById('logout').style.visibility='';
+      boot2();
+    } catch(e){ box.append(msg(e.message)); btn.disabled=false; btn.textContent='登录'; }
   };
+  document.getElementById('lbtn').onclick = go;
+  document.getElementById('lp').onkeydown = e => { if (e.key==='Enter') go(); };
+}
+
+/* ---------- 首次初始化（两次确认纯前端完成） ---------- */
+function renderInit(){
+  app.innerHTML = `
+    <div class="card hero">
+      <div class="brandbig"><span class="logo">⚡</span><span>首次设置</span></div>
+      <p class="muted tiny" style="text-align:center;margin:0 0 14px">创建管理员账号，此后登录用户名固定为你设置的这个值</p>
+      <label>用户名</label>
+      <input id="iu" autocomplete="username" placeholder="字母 / 数字 / _ -，3 位以上" />
+      <label>密码</label>
+      <input id="ip" type="password" autocomplete="new-password" placeholder="至少 6 位" />
+      <label>确认密码</label>
+      <input id="ip2" type="password" autocomplete="new-password" placeholder="再输一次" />
+      <div id="imsg"></div>
+      <div class="row" style="margin-top:14px"><button id="ibtn" style="flex:1;justify-content:center">创建账号</button></div>
+      <p class="hint">两次密码的一致性仅在浏览器内校验，后端只收到一次密码。</p>
+    </div>`;
+  const u = document.getElementById('iu'), p = document.getElementById('ip'), p2 = document.getElementById('ip2');
+  document.getElementById('ibtn').onclick = async () => {
+    const box = document.getElementById('imsg'); box.innerHTML='';
+    const btn = document.getElementById('ibtn');
+    const uname = u.value.trim(), pw = p.value;
+    if (!/^[A-Za-z0-9_-]{3,32}$/.test(uname)) { box.append(msg('用户名需为 3–32 位字母、数字、_ 或 -')); return; }
+    if (pw.length < 6) { box.append(msg('密码至少 6 位')); return; }
+    if (pw !== p2.value) { box.append(msg('两次输入的密码不一致')); return; }
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>提交中…';
+    try{
+      const r = await fetch('/api/init', {
+        method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({ username: uname, passwd: pw })   // 只发一次
+      });
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      saveCreds(uname, pw);
+      box.append(msg('创建成功，正在进入…', 'ok'));
+      setTimeout(()=>{ document.querySelector('nav').style.visibility=''; document.getElementById('logout').style.visibility=''; boot2(); }, 700);
+    } catch(e){ box.append(msg(e.message)); btn.disabled=false; btn.textContent='创建账号'; }
+  };
+}
+
+/* ---------- 启动 ---------- */
+async function boot(){
+  try{
+    const r = await fetch('/api/config');
+    if (r.status === 401){
+      const t = await r.text();
+      if (/未初始化|not initialized|init/i.test(t)) return renderInit();
+      return renderLogin();
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const cfg = await r.json();
+    if (!cfg.initialized) return renderInit();
+    if (!creds().user) return renderLogin();
+    return boot2();
+  } catch(e){
+    if (!creds().user) return renderLogin();
+    return boot2();
+  }
+}
+async function boot2(){
+  try{ setPatDot((await api('/api/config')).hasPat); }catch(e){}
+  if (state.view === 'settings') return renderSettings();
+  return renderRepos();
 }
 
 /* ---------- 仓库列表 ---------- */
 async function renderRepos(){
-  state.view = 'repos'; setView('repos'); showHeader(true);
-  app.innerHTML = `<div class="card fade">
+  state.view = 'repos';
+  app.innerHTML = `<div class="card tight">
       <div class="row">
-        <div class="search">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-4.3-4.3"/></svg>
+        <div class="searchwrap">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4.2" stroke="#656d76" stroke-width="1.4"/><path d="M9.2 9.2L12 12" stroke="#656d76" stroke-width="1.4" stroke-linecap="round"/></svg>
           <input id="q" placeholder="搜索仓库…" value="${esc(state.q)}" />
         </div>
         <button class="sec" id="btnq">搜索</button>
       </div>
-    </div><div id="list">${loading('载入仓库…')}</div>`;
-  const go = async () => {
-    const q = document.getElementById('q').value; state.q = q;
-    const l = document.getElementById('list'); l.innerHTML = loading('载入仓库…');
-    try {
-      const d = await api('/api/repos?q=' + encodeURIComponent(q));
-      l.className = 'fade';
-      if (!d.repos.length) { l.innerHTML = empty('📦', q ? '没有匹配「'+q+'」的仓库' : '还没有任何仓库'); return; }
-      l.innerHTML = '';
-      d.repos.forEach(r => {
+    </div><div id="list"></div>`;
+  const l = document.getElementById('list'); loading(l);
+  const go = async ()=>{
+    state.q = document.getElementById('q').value;
+    loading(l);
+    try{
+      const d = await api('/api/repos?q=' + encodeURIComponent(state.q));
+      if (!d.repos.length) return paint(l, empty('📦', state.q ? '没有匹配「'+state.q+'」的仓库' : '还没有仓库'));
+      paint(l, '');
+      d.repos.forEach(r=>{
         const el = document.createElement('div');
-        el.className = 'item';
-        el.innerHTML = `<div class="t">${esc(r.full_name)}${r.private?'<span class="lock">🔒 私有</span>':''}</div>
-                        <div class="path">${esc(r.description||'（无描述）')}</div>
-                        <span class="chev">›</span>`;
-        el.onclick = () => renderWorkflows(r.full_name, r.default_branch);
+        el.className='item';
+        el.innerHTML = `<div style="min-width:0">
+            <div><strong>${esc(r.full_name)}</strong>${r.private?'<span class="badge">私有</span>':''}</div>
+            <div class="path">${esc(r.description || '无描述')}</div>
+          </div><span class="arrow">›</span>`;
+        el.onclick = ()=>renderWorkflows(r.full_name, r.default_branch);
         l.append(el);
       });
-    } catch(e){ l.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+    } catch(e){ paint(l, '<div class="msg err">'+esc(e.message)+'</div>'); }
   };
   document.getElementById('btnq').onclick = go;
   document.getElementById('q').onkeydown = e => { if (e.key==='Enter') go(); };
@@ -313,166 +321,185 @@ async function renderRepos(){
 /* ---------- workflow 列表 ---------- */
 async function renderWorkflows(full, defBranch){
   const [owner, repo] = full.split('/');
-  app.innerHTML = `<div class="card fade">
-      <a class="back" id="back">← 返回仓库</a>
-      <h3 style="margin-top:10px">${esc(full)}<span class="tag">WORKFLOWS</span></h3>
-    </div>
-    <div id="list">${loading('扫描 workflows…')}</div>`;
+  app.innerHTML = `<div class="card tight">
+      <button class="gho" id="back">← 返回仓库</button>
+      <h3 style="margin:2px 0 0">${esc(full)}</h3>
+    </div><div id="list"></div>`;
   document.getElementById('back').onclick = renderRepos;
-  try {
+  const l = document.getElementById('list'); loading(l);
+  try{
     const d = await api(`/api/repos/${owner}/${repo}/workflows`);
-    const l = document.getElementById('list');
-    l.className = 'fade';
-    if (!d.workflows.length) { l.innerHTML = empty('🛠', '这个仓库没有可用的 workflow'); return; }
-    l.innerHTML = '';
-    d.workflows.forEach(w => {
+    if (!d.workflows.length) return paint(l, empty('🛠', '这个仓库没有 workflow'));
+    paint(l, '');
+    d.workflows.forEach(w=>{
       const el = document.createElement('div');
-      el.className = 'item';
-      el.innerHTML = `<div class="t">${esc(w.name)}</div>
-                      <div class="path">${esc(w.path)}</div>
-                      <span class="chev">›</span>`;
-      el.onclick = () => renderWorkflow(owner, repo, w, defBranch);
+      el.className='item';
+      el.innerHTML = `<div style="min-width:0">
+          <div><strong>${esc(w.name)}</strong>${w.state && w.state!=='active' ? '<span class="badge">'+esc(w.state)+'</span>':''}</div>
+          <div class="path">${esc(w.path)}</div>
+        </div><span class="arrow">›</span>`;
+      el.onclick = ()=>renderWorkflow(owner, repo, w, defBranch);
       l.append(el);
     });
-  } catch(e){ document.getElementById('list').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  } catch(e){ paint(l, '<div class="msg err">'+esc(e.message)+'</div>'); }
 }
 
 /* ---------- workflow 详情 + 表单 ---------- */
 async function renderWorkflow(owner, repo, w, defBranch){
   const fileName = w.path.split('/').pop();
-  app.innerHTML = `<div class="card fade">
-      <a class="back" id="back">← 返回 workflow 列表</a>
-      <h3 style="margin-top:10px">${esc(w.name)}</h3>
-      <div class="path muted" style="font-size:12px">${esc(w.path)}</div>
-    </div>
-    <div id="body" class="fade">${loading('解析 inputs…')}</div>`;
-  document.getElementById('back').onclick = () => renderWorkflows(`${owner}/${repo}`, defBranch);
-  const body = document.getElementById('body');
-  try {
+  app.innerHTML = `<div class="card tight">
+      <button class="gho" id="back">← 返回</button>
+      <h3 style="margin:2px 0 4px">${esc(w.name)}</h3>
+      <div class="path">${esc(w.path)}</div>
+    </div><div id="body"></div>`;
+  document.getElementById('back').onclick = ()=>renderWorkflows(`${owner}/${repo}`, defBranch);
+  const body = document.getElementById('body'); loading(body);
+  try{
     const d = await api(`/api/repos/${owner}/${repo}/workflow?file=${encodeURIComponent(fileName)}`);
-    body.className = 'fade';
-    body.innerHTML = '';
-    const card = document.createElement('div'); card.className = 'card pad-lg';
+    paint(body,'');
+    const card = document.createElement('div'); card.className='card';
 
-    const refRow = document.createElement('div');
-    refRow.innerHTML = `<label>分支 <span class="hint">ref</span></label><input id="ref" value="${esc(defBranch||'main')}" placeholder="main" />`;
-    card.append(refRow);
+    const refWrap = document.createElement('div');
+    refWrap.innerHTML = `<label>分支 (ref)<span class="req">*</span></label>`;
+    const ref = document.createElement('input');
+    ref.id='ref'; ref.value = defBranch || 'main';
+    refWrap.append(ref); card.append(refWrap);
 
-    if (d.inputs.length) {
-      d.inputs.forEach(inp => {
+    if (d.inputs.length){
+      d.inputs.forEach(inp=>{
         const lb = document.createElement('label');
-        lb.innerHTML = `${esc(inp.name)}${inp.required?'<span class="req">*</span>':''} ${inp.description?'<span class="hint">— '+esc(inp.description)+'</span>':''}`;
+        lb.innerHTML = esc(inp.name) + (inp.required ? '<span class="req">*</span>' : '');
         const wrap = document.createElement('div'); wrap.append(lb);
-
         let el;
-        if (inp.type === 'choice' && inp.options && inp.options.length) {
+        if (inp.type === 'choice' && inp.options && inp.options.length){
           el = document.createElement('select');
-          inp.options.forEach(o => {
+          inp.options.forEach(o=>{
             const op = document.createElement('option');
-            op.value = o; op.textContent = o;
-            if (o === inp.default) op.selected = true;
+            op.value=o; op.textContent=o; if (o === inp.default) op.selected = true;
             el.append(op);
           });
-        } else if (inp.type === 'boolean') {
+        } else if (inp.type === 'boolean'){
           el = document.createElement('select');
-          ['false','true'].forEach(o => {
+          ['false','true'].forEach(o=>{
             const op = document.createElement('option');
-            op.value = o; op.textContent = o;
-            if (o === (inp.default || 'false')) op.selected = true;
+            op.value=o; op.textContent=o; if (o === (inp.default || 'false')) op.selected = true;
             el.append(op);
           });
-        } else if (inp.type === 'environment') {
+        } else if (inp.type === 'environment'){
           el = document.createElement('input');
-          el.placeholder = '环境名（如 production）';
-          el.value = inp.default || '';
+          el.placeholder = '环境名（如 production）'; el.value = inp.default || '';
         } else {
           el = document.createElement('input');
           if (inp.default) el.value = inp.default;
+          if (inp.type === 'number') el.inputMode = 'numeric';
         }
-        el.id = 'in_' + inp.name;
-        el.dataset.type = inp.type;
-        wrap.append(el); card.append(wrap);
+        el.id = 'in_' + inp.name; el.dataset.type = inp.type;
+        wrap.append(el);
+        if (inp.description){
+          const h = document.createElement('div');
+          h.className='hint'; h.textContent = inp.description;
+          wrap.append(h);
+        }
+        card.append(wrap);
       });
     } else {
-      const p = document.createElement('p'); p.className = 'muted';
+      const p = document.createElement('p'); p.className='muted tiny';
       p.textContent = '该 workflow 没有 inputs，可直接执行。';
       card.append(p);
     }
 
-    const out = document.createElement('div'); out.id = 'omsg';
-    const btn = document.createElement('button'); btn.innerHTML = '▶ 执行 workflow'; btn.style.marginTop = '16px';
+    const out = document.createElement('div'); out.id='omsg';
+    const btn = document.createElement('button'); btn.textContent='▶ 执行'; btn.style.marginTop='14px';
     card.append(out, btn);
     body.append(card);
 
-    btn.onclick = async () => {
-      out.innerHTML = '';
+    btn.onclick = async ()=>{
+      out.innerHTML='';
       const inputs = {};
-      d.inputs.forEach(inp => {
+      for (const inp of d.inputs){
         const el = document.getElementById('in_'+inp.name);
-        if (el && el.value !== '') inputs[inp.name] = el.value;
-      });
-      btn.disabled = true;
-      const old = btn.innerHTML; btn.innerHTML = '<span class="spin"></span> 触发中…';
-      try {
+        if (!el) continue;
+        if (inp.required && el.value === ''){ out.append(msg('请填写必填项：'+inp.name)); return; }
+        if (el.value !== '') inputs[inp.name] = el.value;
+      }
+      btn.disabled = true; btn.innerHTML = '<span class="spin"></span>触发中…';
+      try{
         const r = await api(`/api/repos/${owner}/${repo}/run`, {
           method:'POST', headers:{'content-type':'application/json'},
-          body: JSON.stringify({ file: fileName, ref: document.getElementById('ref').value, inputs })
+          body: JSON.stringify({ file: fileName, ref: ref.value, inputs })
         });
-        out.append(msg(r.detail ? ('已触发：' + JSON.stringify(r.detail)) : '已触发，请到 Actions 查看运行状态', true));
-      } catch(e){ out.append(msg(e.message, false)); }
-      btn.disabled = false; btn.innerHTML = old;
+        out.append(msg(r.detail ? ('已触发：'+JSON.stringify(r.detail)) : '已触发，可在 Actions 页查看运行进度', 'ok'));
+      } catch(e){ out.append(msg(e.message)); }
+      btn.disabled=false; btn.textContent='▶ 执行';
     };
-  } catch(e){ body.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  } catch(e){ paint(body, '<div class="msg err">'+esc(e.message)+'</div>'); }
 }
 
 /* ---------- 设置 ---------- */
 async function renderSettings(){
-  state.view = 'settings'; setView('settings');
-  app.innerHTML = `<div class="card fade">${loading('载入配置…')}</div>`;
-  try {
+  state.view = 'settings';
+  const c0 = creds();
+  app.innerHTML = `<div id="sbox"><div class="sk"></div><div class="sk"></div></div>`;
+  const box = document.getElementById('sbox');
+  try{
+    box.innerHTML = '';
+    const card = document.createElement('div'); card.className='card';
+    card.innerHTML = `
+      <h3>设置</h3>
+      <label>登录用户名</label>
+      <input id="uname" value="${esc(c0.user)}" />
+      <div class="hint">修改后本地凭证会同步更新，下次请求即以新用户名鉴权。</div>
+      <label>修改密码</label>
+      <input id="pass" type="password" placeholder="留空则不修改" autocomplete="new-password" />
+      <label>确认新密码</label>
+      <input id="pass2" type="password" placeholder="再次输入新密码" autocomplete="new-password" />
+      <div class="hint">两次一致性的校验在浏览器内完成，后端只收到一次。</div>
+      <label>GitHub PAT<span class="req">*</span></label>
+      <input id="pat" type="password" autocomplete="new-password" placeholder="" />
+      <div class="hint">需要 <code>repo</code> 与 <code>workflow</code> 权限。留空则不修改。</div>
+      <label>GitHub 邮箱</label>
+      <input id="email" placeholder="用于 commit 身份" />
+      <div id="smsg"></div>
+      <div class="row" style="margin-top:14px"><button id="save">保存</button><button class="sec" id="logout2">退出登录</button></div>`;
+    box.append(card);
     const c = await api('/api/config');
-    setDot(!!c.hasPat);
-    app.innerHTML = `
-      <div class="card pad-lg fade">
-        <h3>设置</h3>
-        <label>GitHub PAT <span class="hint">需要 repo 与 workflow 权限</span></label>
-        <input id="pat" type="password" placeholder="${c.hasPat ? '已设置（留空则不修改）' : 'ghp_...'}" autocomplete="new-password" />
-        <label>GitHub 用户名</label>
-        <input id="uname" value="${esc(c.username)}" placeholder="owner" />
-        <label>GitHub 邮箱</label>
-        <input id="email" value="${esc(c.email)}" placeholder="you@example.com" />
-        <label>修改密码 <span class="hint">留空则不修改</span></label>
-        <input id="pass" type="password" autocomplete="new-password" />
-        <div id="smsg"></div>
-        <div class="row" style="margin-top:16px"><button id="save">保存配置</button></div>
-        <div class="note">PAT 仅保存在服务端 Durable Object 中，不会回传到浏览器。建议为它设置<strong>较短的有效期</strong>，过期后回到此页更新即可。</div>
-      </div>`;
-    document.getElementById('save').onclick = async () => {
-      const box = document.getElementById('smsg'); box.innerHTML = '';
-      const patch = {};
-      const pat = document.getElementById('pat').value.trim();
+    document.getElementById('pat').placeholder = c.hasPat ? '已设置（留空则不修改）' : 'ghp_…';
+    document.getElementById('email').value = c.email || '';
+
+    document.getElementById('logout2').onclick = ()=>{ clearCreds(); location.reload(); };
+    document.getElementById('save').onclick = async ()=>{
+      const m = document.getElementById('smsg'); m.innerHTML='';
+      const btn = document.getElementById('save');
       const uname = document.getElementById('uname').value.trim();
+      const pat = document.getElementById('pat').value.trim();
       const email = document.getElementById('email').value.trim();
       const pass = document.getElementById('pass').value;
+      const pass2 = document.getElementById('pass2').value;
+      if (!uname){ m.append(msg('用户名不能为空')); return; }
+      if (pass && pass !== pass2){ m.append(msg('两次输入的密码不一致')); return; }
+      const patch = { username: uname, email };
       if (pat) patch.pat = pat;
-      if (uname) patch.username = uname;
-      patch.email = email;
       if (pass) patch.passwd = pass;
-      const btn = document.getElementById('save');
-      btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 保存中…';
-      try {
+      btn.disabled = true; btn.innerHTML='<span class="spin"></span>保存中…';
+      try{
         await api('/api/config', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(patch) });
-        box.append(msg('已保存', true));
-        setDot(true);
-        setTimeout(renderSettings, 800);
-      } catch(e){ box.append(msg(e.message, false)); btn.disabled=false; btn.textContent='保存配置'; }
+        if (pass) saveCreds(uname, pass); else saveCreds(uname, c0.pass);
+        m.append(msg('已保存', 'ok'));
+        setPatDot(pat ? true : c.hasPat);
+        setTimeout(()=>{ btn.disabled=false; btn.textContent='保存'; document.getElementById('pass').value=''; document.getElementById('pass2').value=''; }, 600);
+      } catch(e){ m.append(msg(e.message)); btn.disabled=false; btn.textContent='保存'; }
     };
-  } catch(e){ app.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  } catch(e){ box.innerHTML = '<div class="msg err">'+esc(e.message)+'</div>'; }
 }
 
+/* ---------- 导航 ---------- */
 document.querySelectorAll('nav a').forEach(a => a.onclick = () => {
+  if (!creds().user) return;
+  document.querySelectorAll('nav a').forEach(x=>x.classList.remove('on'));
+  a.classList.add('on');
   if (a.dataset.nav === 'settings') renderSettings(); else renderRepos();
 });
+document.getElementById('logout').onclick = ()=>{ clearCreds(); location.reload(); };
 
 boot();
 </script>

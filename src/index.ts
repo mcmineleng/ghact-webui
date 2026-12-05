@@ -39,9 +39,10 @@ export class ConfigStore extends DurableObject<Env> {
     return this.readAll();
   }
 
-  /** 是否已完成首次初始化（有 passwd 即视为完成） */
+  /** 是否已完成首次初始化（有用户名 + 密码即视为完成） */
   async isInitialized(): Promise<boolean> {
-    return !!this.readAll().passwd;
+    const c = this.readAll();
+    return !!c.passwd && !!c.username;
   }
 
   async set(key: keyof Config, value: string): Promise<void> {
@@ -59,20 +60,23 @@ export class ConfigStore extends DurableObject<Env> {
     }
   }
 
-  /** 首次初始化：用户名与密码必须相同 */
+  /** 首次初始化：只接收一次密码，两次确认由前端完成 */
   async initialize(user: string, pass: string): Promise<{ ok: boolean; error?: string }> {
-    if (this.readAll().passwd) return { ok: false, error: "已初始化" };
-    if (!user || !pass) return { ok: false, error: "不能为空" };
-    if (user !== pass) return { ok: false, error: "用户名与密码必须相同（作为确认密码）" };
+    if (await this.isInitialized()) return { ok: false, error: "已初始化" };
+    if (!user || !pass) return { ok: false, error: "用户名和密码不能为空" };
+    if (!/^[A-Za-z0-9_-]{3,32}$/.test(user))
+      return { ok: false, error: "用户名需为 3–32 位字母、数字、_ 或 -" };
+    await this.set("username", user);
     await this.set("passwd", pass);
-    await this.set("username", "");
     await this.set("pat", "");
     await this.set("email", "");
     return { ok: true };
   }
 
-  async verify(pass: string): Promise<boolean> {
-    return this.readAll().passwd === pass;
+  async verify(user: string, pass: string): Promise<boolean> {
+    const c = this.readAll();
+    if (!c.username || !c.passwd) return false;
+    return c.username === user && c.passwd === pass;
   }
 }
 
@@ -84,15 +88,23 @@ function json(data: unknown, status = 200) {
   });
 }
 
-function basicAuthOK(request: Request, wantPass: string, isInit: boolean) {
+/** 解析 HTTP Basic 凭证；无 Authorization 头时返回 null（不触发浏览器原生弹窗） */
+function parseBasic(request: Request): { user: string; pass: string } | null {
   const h = request.headers.get("Authorization") || "";
-  if (!h.startsWith("Basic ")) return false;
-  const decoded = atob(h.slice(6));
-  const i = decoded.indexOf(":");
-  const u = decoded.slice(0, i);
-  const p = decoded.slice(i + 1);
-  if (isInit) return u === "user" && p === wantPass; // 已初始化：用户名固定 user
-  return u !== "" && p !== "" && u === p;             // 首登：用户名=密码
+  if (!h.startsWith("Basic ")) return null;
+  try {
+    const decoded = atob(h.slice(6));
+    const i = decoded.indexOf(":");
+    if (i < 0) return null;
+    return { user: decoded.slice(0, i), pass: decoded.slice(i + 1) };
+  } catch {
+    return null;
+  }
+}
+
+/** 鉴权失败：返回 401 JSON，且不携带 WWW-Authenticate，避免浏览器弹出原生登录框 */
+function unauthorized() {
+  return json({ error: "未授权", code: "unauthorized" }, 401);
 }
 
 async function gh(path: string, pat: string, init?: RequestInit) {
@@ -251,8 +263,11 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // 静态资源交给 assets（非 /api 且非根路径）
-    if (!path.startsWith("/api/") && path !== "/") {
+    // 前端资源（页面、静态文件）不鉴权，直接返回；鉴权只作用于 /api/*
+    if (!path.startsWith("/api/")) {
+      if (path === "/" || path === "/index.html") {
+        return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
+      }
       return env.ASSETS.fetch(request);
     }
 
@@ -261,52 +276,49 @@ export default {
 
     const initialized = await stub.isInitialized();
     const cfg = await stub.get();
-    const authOK = initialized
-      ? basicAuthOK(request, cfg.passwd || "", true)
-      : basicAuthOK(request, "", false);
 
-    if (!authOK) {
-      return new Response(
-        initialized ? "Unauthorized" : "请先初始化：用户名与密码填相同值",
-        {
-          status: 401,
-          headers: { "WWW-Authenticate": 'Basic realm="gh-dispatch"' },
-        }
-      );
+    // ---- 初始化状态与首次设置：只依赖 initialized，不需要凭证 ----
+    if (path === "/api/config" && request.method === "GET") {
+      const cred = parseBasic(request);
+      const authed = cred ? await stub.verify(cred.user, cred.pass) : false;
+      return json({
+        initialized,
+        authenticated: authed,
+        username: authed ? cfg.username || "" : "",
+        email: authed ? cfg.email || "" : "",
+        hasPat: authed ? !!cfg.pat : false,
+      });
     }
 
-    if (path === "/") {
-      return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
-    }
-
-    // ---- 初始化 ----
-    if (path === "/api/init" && request.method === "POST") {
-      const body = (await request.json()) as { username: string; passwd: string };
-      const r = await stub.initialize(body.username, body.passwd);
+    if (path === "/api/init") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      if (initialized) return json({ ok: false, error: "已初始化" }, 400);
+      const body = (await request.json()) as { username?: string; passwd?: string };
+      const r = await stub.initialize((body.username || "").trim(), body.passwd || "");
       return json(r, r.ok ? 200 : 400);
     }
 
-    // ---- 配置读写 ----
-    if (path === "/api/config") {
-      if (request.method === "GET") {
-        const c = await stub.get();
-        return json({
-          initialized,
-          username: c.username || "",
-          email: c.email || "",
-          hasPat: !!c.pat,
-        });
+    // ---- 以下所有 API 均需 Basic Auth（由前端从 localStorage 带上）----
+    const cred = parseBasic(request);
+    if (!cred || !(await stub.verify(cred.user, cred.pass))) return unauthorized();
+
+    if (path === "/api/config" && request.method === "POST") {
+      const body = (await request.json()) as Partial<Config>;
+      const patch: Partial<Config> = {};
+      if (body.pat) patch.pat = body.pat;
+      if (typeof body.username === "string" && body.username.trim()) {
+        const u = body.username.trim();
+        if (!/^[A-Za-z0-9_-]{3,32}$/.test(u))
+          return json({ error: "用户名需为 3–32 位字母、数字、_ 或 -" }, 400);
+        patch.username = u;
       }
-      if (request.method === "POST") {
-        const body = (await request.json()) as Partial<Config>;
-        const patch: Partial<Config> = {};
-        if (body.pat) patch.pat = body.pat;
-        if (typeof body.username === "string" && body.username) patch.username = body.username;
-        if (typeof body.email === "string") patch.email = body.email;
-        if (body.passwd) patch.passwd = body.passwd;
-        await stub.setMany(patch);
-        return json({ ok: true });
+      if (typeof body.email === "string") patch.email = body.email;
+      if (body.passwd) {
+        if (body.passwd.length < 6) return json({ error: "密码至少 6 位" }, 400);
+        patch.passwd = body.passwd;
       }
+      await stub.setMany(patch);
+      return json({ ok: true });
     }
 
     const pat = cfg.pat || "";
@@ -380,7 +392,7 @@ export default {
         }
       );
       if (r.status === 204) return json({ ok: true });
-      if (r.status === 200) return json({ ok: true, detail: await r.json() });
+      if (r.status === 200) return json({ ok: true, detail: await r.text() });
       return json({ error: `GitHub: ${r.status}`, detail: await r.text() }, r.status);
     }
 
