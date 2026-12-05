@@ -2,13 +2,5 @@
   "name": "gh-dispatch",
   "main": "src/index.ts",
   "compatibility_date": "2025-01-01",
-  "assets": { "directory": "./public", "binding": "ASSETS" },
-  "durable_objects": {
-    "bindings": [
-      { "name": "CONFIG", "class_name": "ConfigStore" }
-    ]
-  },
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["ConfigStore"] }
-  ]
+  "assets": { "directory": "./public", "binding": "ASSETS" }
 }

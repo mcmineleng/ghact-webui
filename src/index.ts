@@ -1,86 +1,32 @@
-import { DurableObject } from "cloudflare:workers";
+const GH = "https://api.github.com";
+const UA = "ghact-webui";
 
 interface Env {
-  CONFIG: DurableObjectNamespace;
   ASSETS: Fetcher;
+  /** CF 机密：GitHub PAT（需要 repo 权限） */
+  ghact_ghpat: string;
+  /** CF 机密：登录用户名 */
+  ghact_username: string;
+  /** CF 机密：登录密码 */
+  ghact_password: string;
+  /** CF 机密：GH 邮箱（预留） */
+  ghact_ghmail?: string;
+  /** CF 机密：GH 用户名（预留） */
+  ghact_ghusername?: string;
 }
 
-type Config = {
-  pat: string;
-  username: string;
-  email: string;
-  passwd: string;
-};
+type Creds = { user: string; pass: string; pat: string };
 
-const GH = "https://api.github.com";
-const UA = "gh-dispatch-panel";
-
-/** ============ Durable Object：唯一配置实例 ============ */
-export class ConfigStore extends DurableObject<Env> {
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => {
-      this.ctx.storage.sql.exec(
-        `CREATE TABLE IF NOT EXISTS cfg (k TEXT PRIMARY KEY, v TEXT NOT NULL)`
-      );
-    });
-  }
-
-  private readAll(): Partial<Config> {
-    const rows = this.ctx.storage.sql
-      .exec<{ k: string; v: string }>("SELECT k, v FROM cfg")
-      .toArray();
-    const out: any = {};
-    for (const r of rows) out[r.k] = r.v;
-    return out;
-  }
-
-  async get(): Promise<Partial<Config>> {
-    return this.readAll();
-  }
-
-  /** 是否已完成首次初始化（有用户名 + 密码即视为完成） */
-  async isInitialized(): Promise<boolean> {
-    const c = this.readAll();
-    return !!c.passwd && !!c.username;
-  }
-
-  async set(key: keyof Config, value: string): Promise<void> {
-    this.ctx.storage.sql.exec(
-      `INSERT INTO cfg (k, v) VALUES (?, ?)
-       ON CONFLICT(k) DO UPDATE SET v = excluded.v`,
-      key,
-      value
-    );
-  }
-
-  async setMany(patch: Partial<Config>): Promise<void> {
-    for (const [k, v] of Object.entries(patch)) {
-      if (typeof v === "string") await this.set(k as keyof Config, v);
-    }
-  }
-
-  /** 首次初始化：只接收一次密码，两次确认由前端完成 */
-  async initialize(user: string, pass: string): Promise<{ ok: boolean; error?: string }> {
-    if (await this.isInitialized()) return { ok: false, error: "已初始化" };
-    if (!user || !pass) return { ok: false, error: "用户名和密码不能为空" };
-    if (!/^[A-Za-z0-9_-]{3,32}$/.test(user))
-      return { ok: false, error: "用户名需为 3–32 位字母、数字、_ 或 -" };
-    await this.set("username", user);
-    await this.set("passwd", pass);
-    await this.set("pat", "");
-    await this.set("email", "");
-    return { ok: true };
-  }
-
-  async verify(user: string, pass: string): Promise<boolean> {
-    const c = this.readAll();
-    if (!c.username || !c.passwd) return false;
-    return c.username === user && c.passwd === pass;
-  }
+/** 读取机密；开发环境未绑定时回退到变量/空值，避免直接崩 */
+function readCreds(env: Env): Creds {
+  const e = env as unknown as Record<string, string | undefined>;
+  return {
+    user: (e.ghact_username || "").trim(),
+    pass: e.ghact_password || "",
+    pat: (e.ghact_ghpat || "").trim(),
+  };
 }
 
-/** ============ 工具函数 ============ */
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -88,23 +34,21 @@ function json(data: unknown, status = 200) {
   });
 }
 
-/** 解析 HTTP Basic 凭证；无 Authorization 头时返回 null（不触发浏览器原生弹窗） */
-function parseBasic(request: Request): { user: string; pass: string } | null {
+/** HTTP Basic Auth 校验（固定容忍前导 `user:`） */
+function basicAuthOK(request: Request, c: Creds): boolean {
   const h = request.headers.get("Authorization") || "";
-  if (!h.startsWith("Basic ")) return null;
+  if (!h.startsWith("Basic ")) return false;
+  let decoded = "";
   try {
-    const decoded = atob(h.slice(6));
-    const i = decoded.indexOf(":");
-    if (i < 0) return null;
-    return { user: decoded.slice(0, i), pass: decoded.slice(i + 1) };
+    decoded = atob(h.slice(6));
   } catch {
-    return null;
+    return false;
   }
-}
-
-/** 鉴权失败：返回 401 JSON，且不携带 WWW-Authenticate，避免浏览器弹出原生登录框 */
-function unauthorized() {
-  return json({ error: "未授权", code: "unauthorized" }, 401);
+  const i = decoded.indexOf(":");
+  if (i < 0) return false;
+  const u = decoded.slice(0, i);
+  const p = decoded.slice(i + 1);
+  return u === c.user && p === c.pass;
 }
 
 async function gh(path: string, pat: string, init?: RequestInit) {
@@ -263,66 +207,36 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // 前端资源（页面、静态文件）不鉴权，直接返回；鉴权只作用于 /api/*
+    // ---- 前端页面与静态资源：不鉴权，直接返回 ----
     if (!path.startsWith("/api/")) {
-      if (path === "/" || path === "/index.html") {
-        return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
-      }
-      return env.ASSETS.fetch(request);
+      const assetPath = path === "/" ? "/index.html" : path;
+      return env.ASSETS.fetch(new Request(new URL(assetPath, url), request));
     }
 
-    const id = env.CONFIG.idFromName("global");
-    const stub = env.CONFIG.get(id) as unknown as ConfigStore;
+    const creds = readCreds(env);
 
-    const initialized = await stub.isInitialized();
-    const cfg = await stub.get();
-
-    // ---- 初始化状态与首次设置：只依赖 initialized，不需要凭证 ----
-    if (path === "/api/config" && request.method === "GET") {
-      const cred = parseBasic(request);
-      const authed = cred ? await stub.verify(cred.user, cred.pass) : false;
-      return json({
-        initialized,
-        authenticated: authed,
-        username: authed ? cfg.username || "" : "",
-        email: authed ? cfg.email || "" : "",
-        hasPat: authed ? !!cfg.pat : false,
-      });
+    // 机密缺失时给出明确提示，而不是静默放行
+    if (!creds.user || !creds.pass) {
+      return json(
+        { error: "服务端未配置账号机密（ghact_username / ghact_password）", code: "no_secret" },
+        503,
+      );
     }
 
-    if (path === "/api/init") {
-      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-      if (initialized) return json({ ok: false, error: "已初始化" }, 400);
-      const body = (await request.json()) as { username?: string; passwd?: string };
-      const r = await stub.initialize((body.username || "").trim(), body.passwd || "");
-      return json(r, r.ok ? 200 : 400);
+    // 所有 /api/* 均需 Basic Auth；不返回 WWW-Authenticate，避免浏览器弹原生登录框
+    if (!basicAuthOK(request, creds)) {
+      return json({ error: "未授权，请重新登录", code: "unauthorized" }, 401);
     }
 
-    // ---- 以下所有 API 均需 Basic Auth（由前端从 localStorage 带上）----
-    const cred = parseBasic(request);
-    if (!cred || !(await stub.verify(cred.user, cred.pass))) return unauthorized();
-
-    if (path === "/api/config" && request.method === "POST") {
-      const body = (await request.json()) as Partial<Config>;
-      const patch: Partial<Config> = {};
-      if (body.pat) patch.pat = body.pat;
-      if (typeof body.username === "string" && body.username.trim()) {
-        const u = body.username.trim();
-        if (!/^[A-Za-z0-9_-]{3,32}$/.test(u))
-          return json({ error: "用户名需为 3–32 位字母、数字、_ 或 -" }, 400);
-        patch.username = u;
-      }
-      if (typeof body.email === "string") patch.email = body.email;
-      if (body.passwd) {
-        if (body.passwd.length < 6) return json({ error: "密码至少 6 位" }, 400);
-        patch.passwd = body.passwd;
-      }
-      await stub.setMany(patch);
-      return json({ ok: true });
+    // ---- 会话校验 / 当前身份（不回显任何机密值）----
+    if (path === "/api/me") {
+      return json({ ok: true, user: creds.user, hasPat: !!creds.pat });
     }
 
-    const pat = cfg.pat || "";
-    if (!pat) return json({ error: "尚未设置 PAT，请到设置页填写" }, 400);
+    if (!creds.pat) {
+      return json({ error: "服务端未设置 ghact_ghpat 机密", code: "no_pat" }, 503);
+    }
+    const pat = creds.pat;
 
     // ---- 仓库列表 ----
     if (path === "/api/repos") {
@@ -389,10 +303,10 @@ export default {
         {
           method: "POST",
           body: JSON.stringify({ ref, inputs: body.inputs || {} }),
-        }
+        },
       );
       if (r.status === 204) return json({ ok: true });
-      if (r.status === 200) return json({ ok: true, detail: await r.text() });
+      if (r.status === 200) return json({ ok: true, detail: await r.json() });
       return json({ error: `GitHub: ${r.status}`, detail: await r.text() }, r.status);
     }
 
