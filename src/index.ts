@@ -165,6 +165,40 @@ export default {
       // 一起透传过去，blob 存储会优先按头鉴权 → 401 / BlobNotFound。故跟随时必须剥离。
       const anonHeaders = new Headers(fwd);
       anonHeaders.delete("authorization");
+
+      // __resolve=1：只解析重定向目标、不跟随。产物 zip 端点用 PAT 会 302 到
+      // 一个签名 URL（github-cloud / azure 存储），该 URL 走 URL 自带签名鉴权、
+      // 无需任何 PAT，陌生设备也能直接下。这里把该 URL 以 JSON 交回前端，
+      // 前端再用 <a href download> 让浏览器原生下载，凭证完全不必进 URL。
+      const wantResolve = url.searchParams.has("__resolve");
+      if (wantResolve) {
+        // 去掉 __resolve 等前端私有参数，别透传给 GitHub
+        const clean = new URL(targetURL);
+        clean.searchParams.delete("__resolve");
+        try {
+          const rr = await fetch(clean.toString(), {
+            method: request.method,
+            headers: fwd,
+            redirect: "manual",
+          });
+          const loc = rr.headers.get("location");
+          if (
+            (rr.status === 301 ||
+              rr.status === 302 ||
+              rr.status === 303 ||
+              rr.status === 307 ||
+              rr.status === 308) &&
+            loc
+          ) {
+            return json({ location: loc }, 200);
+          }
+          // 没跳转：可能是 404（过期/不存在）或直接 200，如实回传状态
+          return json({ error: "未获得重定向地址", status: rr.status }, rr.status);
+        } catch (e: any) {
+          return json({ error: `resolve: ${String(e?.message || e)}` }, 502);
+        }
+      }
+
       try {
         // 先不自动跟随重定向，自己处理 3xx，才能在下一段按目标决定是否带 auth
         const first = await fetch(targetURL, {

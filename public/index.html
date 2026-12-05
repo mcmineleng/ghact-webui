@@ -663,19 +663,52 @@ async function renderRunDetail(owner, repo, run){
           <button class="sec" title="${a.expired ? '已过期' : '下载 zip'}">${a.expired ? '已过期' : '下载'}</button>`;
         const btn = row.querySelector('button');
         btn.disabled = !!a.expired;
-        btn.onclick = () => {
-          // 交给浏览器原生下载器：同源 URL + 查询参数凭证（<a download> 无法自定义
-          // Authorization 头，且现代浏览器会剥离 URL userinfo，故后端支持 __u/__p
-          // 查询参数回退鉴权）。不经 Blob、不占内存，浏览器弹原生下载框直接落 zip。
-          const { u, p } = creds();
-          const url = '/github_api/repos/' + owner + '/' + repo + '/actions/artifacts/' + a.id + '/zip'
-            + '?__u=' + encodeURIComponent(u) + '&__p=' + encodeURIComponent(p);
-          const link = document.createElement('a');
-          link.href = url; link.download = (a.name || 'artifact') + '.zip';
-          link.rel = 'noopener';
-          document.body.appendChild(link); link.click(); link.remove();
+        btn.onclick = async () => {
+          // JS 直接 fetch：gh() 自动带 Basic 头过 Worker 鉴权；代理侧跟完 302
+          // 后把 zip 字节流原样回传。拿到 Response 后用浏览器能力落盘：
+          //   首选 File System Access API —— response.body 直接 pipe 进磁盘，
+          //   不落 Blob、不占内存、弹原生保存框，凭证也不进 URL；
+          //   不支持时兜底 Blob + <a download>。
+          const fname = (a.name || 'artifact') + '.zip';
+          btn.disabled = true;
           btn.textContent = '下载中…';
-          setTimeout(() => { btn.textContent = '下载'; }, 2000);
+          let r;
+          try {
+            r = await gh(`/repos/${owner}/${repo}/actions/artifacts/${a.id}/zip`);
+            if (!r.ok) {
+              const t = await r.text().catch(() => '');
+              throw new Error(t || ('GitHub ' + r.status));
+            }
+          } catch (e) {
+            btn.textContent = '下载'; btn.disabled = false;
+            alert('下载失败：' + (e.message || e));
+            return;
+          }
+          try {
+            if (window.showSaveFilePicker) {
+              const handle = await window.showSaveFilePicker({
+                suggestedName: fname,
+                types: [{ description: 'ZIP 压缩包', accept: { 'application/zip': ['.zip'] } }],
+              });
+              const writable = await handle.createWritable();
+              await r.body.pipeTo(writable);   // 流式写盘，全程不进内存
+              btn.textContent = '已完成';
+            } else {
+              const blob = await r.blob();
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url; link.download = fname;
+              document.body.appendChild(link); link.click(); link.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+              btn.textContent = '已开始';
+            }
+          } catch (e) {
+            if (e && e.name === 'AbortError') { btn.textContent = '下载'; }  // 用户取消保存框
+            else { btn.textContent = '下载'; alert('保存失败：' + (e.message || e)); }
+          } finally {
+            btn.disabled = false;
+            setTimeout(() => { if (btn.textContent === '已完成' || btn.textContent === '已开始') btn.textContent = '下载'; }, 2500);
+          }
         };
         ab.append(row);
       });
