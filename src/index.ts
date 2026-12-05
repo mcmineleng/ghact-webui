@@ -22,7 +22,8 @@ function readCreds(env: Env): Creds {
   const e = env as unknown as Record<string, string | undefined>;
   return {
     user: (e.ghact_username || "").trim(),
-    pass: e.ghact_password || "",
+    // 用 echo | wrangler secret put 写入会带结尾换行，必须 trim 否则比对恒失败
+    pass: (e.ghact_password || "").trim(),
     pat: (e.ghact_ghpat || "").trim(),
   };
 }

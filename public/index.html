@@ -127,7 +127,6 @@ function renderLogin(err){
   setAuthedUI(false); setPatDot(false);
   app.innerHTML = `<div class="hero"><div class="card">
     <h3>登录</h3>
-    <p class="hint">账号由管理员在 Cloudflare 控制台的机密中配置（<code>ghact_username</code> / <code>ghact_password</code>）。</p>
     <div id="lmsg">${err ? msg(err,false).outerHTML : ''}</div>
     <label>用户名</label>
     <input id="lu" autocomplete="username" />
@@ -140,7 +139,7 @@ function renderLogin(err){
     const u = document.getElementById('lu').value.trim();
     const p = document.getElementById('lp').value;
     const box = document.getElementById('lmsg'); box.innerHTML = '';
-    if (!u || !p) { box.append(msg('用户名和密码都不能为空', false)); return; }
+    if (!u || !p) return;
     btn.disabled = true; btn.innerHTML = '<span class="spin"></span>验证…';
     try {
       setCreds(u,p);
