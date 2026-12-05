@@ -77,8 +77,11 @@ export default {
     // 注意：API 前缀有两个 —— /api/*（本机接口）与 /github_api/*（PAT 透明代理），
     // 二者都必须落到下面的鉴权 + 路由逻辑，绝不能被当成静态资源丢给 ASSETS。
     const isApi = path.startsWith("/api/") || path.startsWith("/github_api");
+    // 非 API 一律直接交给静态资源服务。注意：run_worker_first:true 下不能再把
+    // "/" 手动改写成 "/index.html"，否则资源服务会对 /index.html 做规范化 307
+    // 回 "/"，和这里的重写形成重定向环（ERR_TOO_MANY_REDIRECTS）。
+    // 资源服务自身会解析目录的 index.html，原样透传请求即可。
     if (!isApi) {
-      if (path === "/") return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
       return env.ASSETS.fetch(request);
     }
 
