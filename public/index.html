@@ -177,6 +177,30 @@ async function ghJson(path, opts){
   return d;
 }
 
+/* 判断 workflow yml 是否声明了 workflow_dispatch 手动触发。
+   只认 `on:` 下的 workflow_dispatch（含 `on: [workflow_dispatch, ...]` 流式写法）。
+   没手动触发的 workflow 无法从页面执行，只能查看运行记录/日志。 */
+function hasWorkflowDispatch(yaml){
+  const lines = String(yaml||'').split(/\r?\n/);
+  // 流式写法：on: [ ..., workflow_dispatch, ... ]
+  const flow = /^\s*["']?on["']?\s*:\s*\[[^\]]*workflow_dispatch/i;
+  if (flow.test(String(yaml||''))) return true;
+  let inOn = false, onIndent = 0;
+  for (let i=0;i<lines.length;i++){
+    const l = lines[i];
+    if (/^\s*["']?on["']?\s*:/.test(l) && !/^\s*#/.test(l)) {
+      // on: 后同行若直接跟 workflow_dispatch
+      if (/workflow_dispatch/i.test(l.slice(l.indexOf(':')+1))) return true;
+      inOn = true; onIndent = l.match(/^\s*/)[0].length; continue;
+    }
+    if (inOn) {
+      if (l.trim() && l.match(/^\s*/)[0].length <= onIndent) { inOn = false; continue; }
+      if (/^\s*workflow_dispatch\s*:/.test(l)) return true;
+    }
+  }
+  return false;
+}
+
 /* 从 workflow yml 解析 on.workflow_dispatch.inputs（浏览器端实现，逻辑与旧后端一致） */
 function parseInputs(yaml){
   const lines = String(yaml).split(/\r?\n/);
@@ -358,6 +382,7 @@ async function renderWorkflow(owner, repo, w){
       headers: { accept: 'application/vnd.github.raw+json' },
     }).then(r => r.text()).catch(() => '');
     const inputs = parseInputs(yml);
+    const dispatchable = hasWorkflowDispatch(yml);
 
     // 已存模板（D1，仍走后端 /api/templates）
     let templates = [];
@@ -389,6 +414,22 @@ async function renderWorkflow(owner, repo, w){
         ref.append(op);
       });
     }).catch(() => {});
+
+    // 该 workflow 未声明 workflow_dispatch：无法手动触发，不显示执行/分支/模板，
+    // 只给一句说明 + 查看运行记录的入口（日志仍可看）。
+    if (!dispatchable) {
+      const note = document.createElement('div');
+      note.className = 'msg';
+      note.textContent = '该 workflow 未声明 workflow_dispatch 手动触发，无法从此处执行，仅可查看运行记录与日志。';
+      card.append(note);
+      const acts0 = document.createElement('div'); acts0.className = 'acts';
+      const logsBtn = document.createElement('button');
+      logsBtn.className = 'primary'; logsBtn.textContent = '📋 查看运行记录';
+      logsBtn.onclick = () => renderRuns(`${owner}/${repo}`);
+      acts0.append(logsBtn); card.append(acts0);
+      body.append(card);
+      return;
+    }
 
     if (d.inputs.length) {
       d.inputs.forEach(inp => {
@@ -623,16 +664,17 @@ async function renderRunDetail(owner, repo, run){
         const btn = row.querySelector('button');
         btn.disabled = !!a.expired;
         btn.onclick = () => {
-          // 交给浏览器原生下载：把凭证嵌进 URL userinfo，浏览器自动转 Basic 头，
-          // 代理照常鉴权，浏览器用自带下载器直接落文件，不经 Blob、不占内存。
+          // 交给浏览器原生下载器：同源 URL + 查询参数凭证（<a download> 无法自定义
+          // Authorization 头，且现代浏览器会剥离 URL userinfo，故后端支持 __u/__p
+          // 查询参数回退鉴权）。不经 Blob、不占内存，浏览器弹原生下载框直接落 zip。
           const { u, p } = creds();
-          const proto = location.protocol === 'https:' ? 'https:' : 'http:';
-          const origin = proto + '//' + encodeURIComponent(u) + ':' + encodeURIComponent(p) + '@' + location.host;
-          const url = origin + '/github_api/repos/' + owner + '/' + repo + '/actions/artifacts/' + a.id + '/zip';
+          const url = '/github_api/repos/' + owner + '/' + repo + '/actions/artifacts/' + a.id + '/zip'
+            + '?__u=' + encodeURIComponent(u) + '&__p=' + encodeURIComponent(p);
           const link = document.createElement('a');
           link.href = url; link.download = (a.name || 'artifact') + '.zip';
+          link.rel = 'noopener';
           document.body.appendChild(link); link.click(); link.remove();
-          btn.textContent = '已触发';
+          btn.textContent = '下载中…';
           setTimeout(() => { btn.textContent = '下载'; }, 2000);
         };
         ab.append(row);

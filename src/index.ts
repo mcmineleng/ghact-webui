@@ -45,16 +45,25 @@ function json(data: unknown, status = 200) {
 
 function basicAuthOK(request: Request, user: string, pass: string) {
   const h = request.headers.get("Authorization") || "";
-  if (!h.startsWith("Basic ")) return false;
-  let decoded = "";
-  try {
-    decoded = atob(h.slice(6));
-  } catch {
-    return false;
+  if (h.startsWith("Basic ")) {
+    let decoded = "";
+    try {
+      decoded = atob(h.slice(6));
+    } catch {
+      return false;
+    }
+    const i = decoded.indexOf(":");
+    if (i < 0) return false;
+    if (decoded.slice(0, i) === user && decoded.slice(i + 1) === pass) return true;
   }
-  const i = decoded.indexOf(":");
-  if (i < 0) return false;
-  return decoded.slice(0, i) === user && decoded.slice(i + 1) === pass;
+  // 查询参数凭证回退：仅用于浏览器原生下载（<a href download> 无法自定义
+  // Authorization 头，且现代浏览器会剥离 URL userinfo，故用显式查询参数传递）。
+  // 普通 API 调用仍走 Basic 头，这里只是给下载链接开一条原生可达的路。
+  const u = new URL(request.url);
+  const qu = u.searchParams.get("__u") || "";
+  const qp = u.searchParams.get("__p") || "";
+  if (qu || qp) return qu === user && qp === pass;
+  return false;
 }
 
 function safeParseTemplate(text: string): Record<string, unknown> {
