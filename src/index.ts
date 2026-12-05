@@ -95,7 +95,7 @@ export default {
     }
 
     if (path === "/api/me") {
-      return json({ ok: true, user: creds.user, hasPat: true });
+      return json({ ok: true, user: creds.user, ghUser: creds.ghUser || "", hasPat: true });
     }
 
     // ---- /github_api/* ：带 PAT 的透明反向代理到 api.github.com ----
@@ -108,6 +108,9 @@ export default {
       target.search = url.search; // 原样透传 query
 
       // 透传前端 headers，只替换鉴权头 + 兜底 UA；剔除 hop-by-hop / host
+      // 注意：accept-encoding 必须剔除——浏览器默认发 gzip/br/zstd，原样透传会让
+      // GitHub 回压缩内容、workerd 再解压，body 与 content-encoding 对不上导致解析失败。
+      // 让 Worker 的 fetch 自行用 gzip 协商，响应永远拿到解压后的干净字节。
       const hop = new Set([
         "host",
         "authorization",
@@ -120,6 +123,14 @@ export default {
         "te",
         "trailers",
         "upgrade",
+        "accept-encoding",
+        "cf-connecting-ip",
+        "cf-ipcountry",
+        "cf-ray",
+        "cf-visitor",
+        "cdn-loop",
+        "x-forwarded-for",
+        "x-forwarded-proto",
       ]);
       const fwd = new Headers();
       request.headers.forEach((v, k) => {
@@ -128,11 +139,14 @@ export default {
       fwd.set("authorization", `Bearer ${creds.pat}`);
       if (!fwd.has("user-agent")) fwd.set("user-agent", UA);
       if (!fwd.has("accept")) fwd.set("accept", "application/vnd.github+json");
+      // 与旧手写 gh() 保持一致，固定 API 版本，避免默认版本行为差异
+      if (!fwd.has("x-github-api-version")) fwd.set("x-github-api-version", "2022-11-28");
 
       // GET/HEAD 无 body；其余原样流式透传
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
+      const targetURL = target.toString();
       try {
-        const r = await fetch(target.toString(), {
+        const r = await fetch(targetURL, {
           method: request.method,
           headers: fwd,
           body: hasBody ? request.body : undefined,
@@ -153,9 +167,23 @@ export default {
         r.headers.forEach((v, k) => {
           if (!skipRes.has(k.toLowerCase())) rh.set(k, v);
         });
+
+        // 诊断：非 2xx 时把「转发到的 URL / 上游状态 / 上游响应体摘要」塞进响应头，
+        // 成功路径保持 100% 透明，只有出错时前端才能读出真实原因（一次部署即可定位）。
+        if (!r.ok) {
+          let upstream = "";
+          try {
+            upstream = (await r.clone().text()).slice(0, 300);
+          } catch {
+            /* ignore */
+          }
+          rh.set("x-ghact-target", targetURL);
+          rh.set("x-ghact-status", String(r.status));
+          rh.set("x-ghact-upstream", upstream.replace(/[\r\n]+/g, " ").slice(0, 200));
+        }
         return new Response(r.body, { status: r.status, statusText: r.statusText, headers: rh });
       } catch (e: any) {
-        return json({ error: `proxy: ${String(e?.message || e)}` }, 502);
+        return json({ error: `proxy: ${String(e?.message || e)}`, target: targetURL }, 502);
       }
     }
 

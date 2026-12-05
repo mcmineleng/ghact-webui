@@ -166,7 +166,13 @@ async function ghJson(path, opts){
   let d; try { d = t ? JSON.parse(t) : null; } catch(_) { d = t; }
   if (!r.ok) {
     const m = (d && typeof d === 'object' && d.message) ? d.message : ('GitHub ' + r.status);
-    throw new Error(m);
+    // 读代理诊断头，一次部署就能定位真实原因
+    const tgt = r.headers.get('x-ghact-target');
+    const up = r.headers.get('x-ghact-upstream');
+    let detail = '  ' + path.split('?')[0];
+    if (tgt) detail += '\n代理转发到: ' + tgt;
+    if (up) detail += '\n上游返回: ' + up;
+    throw new Error(m + detail);
   }
   return d;
 }
