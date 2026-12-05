@@ -604,20 +604,18 @@ async function renderRunDetail(owner, repo, run){
           <button class="sec" title="${a.expired ? '已过期' : '下载 zip'}">${a.expired ? '已过期' : '下载'}</button>`;
         const btn = row.querySelector('button');
         btn.disabled = !!a.expired;
-        btn.onclick = async () => {
-          btn.disabled = true; btn.textContent = '下载中…';
-          try {
-            const r = await gh(`/repos/${owner}/${repo}/actions/artifacts/${a.id}/zip`);
-            if (!r.ok) throw new Error('GitHub ' + r.status);
-            const blob = await r.blob();
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url; link.download = (a.name || 'artifact') + '.zip';
-            document.body.appendChild(link); link.click(); link.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1500);
-            btn.textContent = '已下载';
-          } catch(e){ btn.textContent = '失败'; alert('产物下载失败：' + e.message); }
-          setTimeout(() => { btn.textContent = '下载'; btn.disabled = false; }, 2000);
+        btn.onclick = () => {
+          // 交给浏览器原生下载：把凭证嵌进 URL userinfo，浏览器自动转 Basic 头，
+          // 代理照常鉴权，浏览器用自带下载器直接落文件，不经 Blob、不占内存。
+          const { u, p } = creds();
+          const proto = location.protocol === 'https:' ? 'https:' : 'http:';
+          const origin = proto + '//' + encodeURIComponent(u) + ':' + encodeURIComponent(p) + '@' + location.host;
+          const url = origin + '/github_api/repos/' + owner + '/' + repo + '/actions/artifacts/' + a.id + '/zip';
+          const link = document.createElement('a');
+          link.href = url; link.download = (a.name || 'artifact') + '.zip';
+          document.body.appendChild(link); link.click(); link.remove();
+          btn.textContent = '已触发';
+          setTimeout(() => { btn.textContent = '下载'; }, 2000);
         };
         ab.append(row);
       });
