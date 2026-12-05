@@ -273,7 +273,7 @@ export default {
     }
 
     // ---- 模板列表？repo & file ----
-    if (path === "/api/templates") {
+    if (path === "/api/templates" && request.method === "GET") {
       const repo = url.searchParams.get("repo") || "";
       const file = url.searchParams.get("file") || "";
       if (!repo || !file) return json({ error: "缺少 repo 或 file" }, 400);
