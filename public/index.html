@@ -647,13 +647,22 @@ async function renderRunDetail(owner, repo, run){
     jobs.forEach(j => {
       const card = document.createElement('div'); card.className = 'card';
       const steps = j.steps || [];
-      const stepsHtml = steps.length ? steps.map(s =>
-        `<div class="step logstep" data-step="${s.number}" style="cursor:pointer">
+      const stepsHtml = steps.length ? steps.map(s => {
+        // 被跳过（skipped）的步骤 GitHub 不生成日志，端点必 404：
+        // 不渲染展开箭头、不绑点击、不请求，只显示一行状态。
+        const skipped = (s.conclusion === 'skipped') || (s.status === 'skipped');
+        if (skipped) {
+          return `<div class="step">
+             <span>${stepIcon(s)}</span><span style="flex:1">${esc(s.name)}</span>
+             <span class="muted" style="font-size:12px">已跳过，无日志</span>
+           </div>`;
+        }
+        return `<div class="step logstep" data-step="${s.number}" style="cursor:pointer">
            <span>${stepIcon(s)}</span><span style="flex:1">${esc(s.name)}</span>
            <span class="muted" style="font-size:12px">展开日志 ▾</span>
          </div>
-         <pre id="log-${j.id}-${s.number}" class="log" hidden></pre>`
-      ).join('') : '<div class="hint">无 step</div>';
+         <pre id="log-${j.id}-${s.number}" class="log" hidden></pre>`;
+      }).join('') : '<div class="hint">无 step</div>';
 
       card.innerHTML = `<div class="row jobhead" style="cursor:pointer">
           <span class="caret" style="transition:transform .15s">▸</span>
