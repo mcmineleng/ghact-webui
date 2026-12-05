@@ -7,7 +7,7 @@
 		{
 			"binding": "DB",
 			"database_name": "ghact_d1",
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "ef3fc9bc-7bbe-41a3-9816-5779be379cb3",
 			"migrations_dir": "migrations"
 		}
 	]
