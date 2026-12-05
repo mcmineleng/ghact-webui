@@ -61,6 +61,11 @@
   @keyframes sk{0%{background-position:100% 50%}100%{background-position:0 50%}}
   .empty{text-align:center;padding:34px 16px;color:var(--mut)}
   .empty div:first-child{font-size:30px;margin-bottom:6px}
+  .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .tplbar{margin-top:14px;border-style:dashed}
+  .tplbar .card-title{font-size:13px;color:var(--mut);margin-bottom:8px}
+  button.danger{background:#fff;border-color:#ffcecb;color:#a40e26}
+  button.danger:hover{background:#ffebe9}
   .search{position:relative;flex:1;min-width:180px}
   .search input{width:100%;padding-left:32px}
   .search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.45}
@@ -111,6 +116,29 @@ async function api(path, opts){
 
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function msg(text, ok){ const d=document.createElement('div'); d.className='msg '+(ok?'ok':'err'); d.textContent=text; return d; }
+
+/* 模板与当前 inputs 对账：
+   - 模板缺项：正常，回落该 input 默认值
+   - 模板多出项（文件已删）：告警并丢弃
+   - 值不合法（choice 不在 options / boolean 非 true|false）：告警并回落默认值 */
+function reconcile(inputs, tpl){
+  const values = {}, dropped = [], invalid = [];
+  const known = new Set(inputs.map(i => i.name));
+  Object.keys(tpl).forEach(k => { if (!known.has(k)) dropped.push(k); });
+  inputs.forEach(inp => {
+    const raw = tpl[inp.name];
+    if (raw === undefined || raw === null || raw === '') { values[inp.name] = inp.default || ''; return; }
+    const s = String(raw);
+    if (inp.type === 'choice' && inp.options && inp.options.length && !inp.options.includes(s)) {
+      invalid.push(inp.name); values[inp.name] = inp.default || ''; return;
+    }
+    if (inp.type === 'boolean' && s !== 'true' && s !== 'false') {
+      invalid.push(inp.name); values[inp.name] = inp.default || 'false'; return;
+    }
+    values[inp.name] = s;
+  });
+  return { values, dropped, invalid };
+}
 function setPatDot(has){
   const d = document.getElementById('patdot');
   d.className = 'dot' + (has ? ' ok' : '');
@@ -280,9 +308,80 @@ async function renderWorkflow(owner, repo, w){
     }
 
     const out = document.createElement('div'); out.id = 'omsg';
-    const btn = document.createElement('button'); btn.textContent = '▶ 执行'; btn.style.marginTop = '14px';
-    card.append(out, btn);
-    body.append(card);
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const btn = document.createElement('button'); btn.className = 'primary'; btn.textContent = '▶ 执行';
+    const tbtn = document.createElement('button'); tbtn.className = 'sec'; tbtn.textContent = '存为模板';
+    acts.append(btn, tbtn);
+    card.append(acts, out);
+
+    /* ---- 模板栏 ---- */
+    const tbar = document.createElement('div'); tbar.className = 'card tplbar'; tbar.hidden = true;
+    tbar.innerHTML = `
+      <div class="card-title">已存模板</div>
+      <div class="row">
+        <select id="tplsel" style="flex:1"></select>
+        <button class="sec" id="tplapply">应用</button>
+        <button class="sec danger" id="tpldel">删除</button>
+      </div>
+      <div id="tplmsg"></div>`;
+    body.append(card, tbar);
+
+    const tplMsg = (text, ok) => { const b = document.getElementById('tplmsg'); b.innerHTML = ''; if (text) b.append(msg(text, ok)); };
+    const fillForm = (values, dropped, invalid) => {
+      d.inputs.forEach(inp => {
+        const el = document.getElementById('in_' + inp.name);
+        if (!el) return;
+        const v = values[inp.name];
+        if (v !== undefined && v !== '') el.value = v;
+        else el.value = inp.default || '';
+      });
+      const parts = [];
+      if (dropped && dropped.length) parts.push('模板中有部分输入项目在文件中已被删除：' + dropped.join('、'));
+      if (invalid && invalid.length) parts.push('部分选项导入失败，已回落到默认值：' + invalid.join('、'));
+      tplMsg(parts.join('；'), true);
+    };
+
+    (d.templates || []).forEach(t => {
+      const op = document.createElement('option');
+      op.value = t.id; op.textContent = '模板 #' + t.id + ' · ' + (t.updated_at || '');
+      tbar.querySelector('#tplsel').append(op);
+    });
+    if ((d.templates || []).length) {
+      tbar.hidden = false;
+      tbar._tpls = d.templates;
+      tbar.querySelector('#tplapply').onclick = () => {
+        const t = (tbar._tpls || []).find(x => String(x.id) === tbar.querySelector('#tplsel').value);
+        if (!t) return;
+        const { values, dropped, invalid } = reconcile(d.inputs, t.template || {});
+        fillForm(values, dropped, invalid);
+      };
+      tbar.querySelector('#tpldel').onclick = async () => {
+        const sel = tbar.querySelector('#tplsel');
+        const id = sel.value;
+        if (!id || !confirm('删除模板 #' + id + '？')) return;
+        try {
+          await api('/api/templates/' + id, { method: 'DELETE' });
+          tbar.hidden = true; tplMsg('模板已删除', true);
+        } catch(e){ tplMsg(e.message, false); }
+      };
+    }
+
+    tbtn.onclick = async () => {
+      const tpl = {};
+      d.inputs.forEach(inp => {
+        const el = document.getElementById('in_' + inp.name);
+        if (el && el.value !== '') tpl[inp.name] = el.value;
+      });
+      tbtn.disabled = true; tbtn.textContent = '保存中…';
+      try {
+        const r = await api('/api/templates', {
+          method:'POST', headers:{'content-type':'application/json'},
+          body: JSON.stringify({ repo: `${owner}/${repo}`, file: w.path, template: tpl })
+        });
+        out.append(msg('已存为模板 #' + (r.template && r.template.id), true));
+      } catch(e){ out.append(msg(e.message, false)); }
+      tbtn.disabled = false; tbtn.textContent = '存为模板';
+    };
 
     btn.onclick = async () => {
       out.innerHTML = '';

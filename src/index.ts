@@ -1,33 +1,51 @@
-const GH = "https://api.github.com";
-const UA = "ghact-webui";
+import { D1Database } from "@cloudflare/workers-types";
 
 interface Env {
   ASSETS: Fetcher;
-  /** CF 机密：GitHub PAT（需要 repo 权限） */
+  DB: D1Database;
   ghact_ghpat: string;
-  /** CF 机密：登录用户名 */
   ghact_username: string;
-  /** CF 机密：登录密码 */
   ghact_password: string;
-  /** CF 机密：GH 邮箱（预留） */
   ghact_ghmail?: string;
-  /** CF 机密：GH 用户名（预留） */
   ghact_ghusername?: string;
 }
 
-type Creds = { user: string; pass: string; pat: string };
+type Creds = {
+  pat: string;
+  user: string;
+  pass: string;
+  mail: string;
+  ghUser: string;
+};
 
-/** 读取机密；开发环境未绑定时回退到变量/空值，避免直接崩 */
+type InputDef = {
+  name: string;
+  description: string;
+  required: boolean;
+  default: string;
+  type: string;
+  options: string[];
+};
+
+const GH = "https://api.github.com";
+const UA = "ghact-webui";
+
+/** ============ 机密读取 ============
+ * Cloudflare 机密在运行时就是 env 上的普通字符串。
+ * 注意：通过 `echo 'x' | wrangler secret put` 写入会带结尾换行，
+ * 所以这里统一 trim，避免比对恒失败。
+ */
 function readCreds(env: Env): Creds {
-  const e = env as unknown as Record<string, string | undefined>;
   return {
-    user: (e.ghact_username || "").trim(),
-    // 用 echo | wrangler secret put 写入会带结尾换行，必须 trim 否则比对恒失败
-    pass: (e.ghact_password || "").trim(),
-    pat: (e.ghact_ghpat || "").trim(),
+    pat: (env.ghact_ghpat || "").trim(),
+    user: (env.ghact_username || "").trim(),
+    pass: (env.ghact_password || "").trim(),
+    mail: (env.ghact_ghmail || "").trim(),
+    ghUser: (env.ghact_ghusername || "").trim(),
   };
 }
 
+/** ============ 工具函数 ============ */
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -35,8 +53,7 @@ function json(data: unknown, status = 200) {
   });
 }
 
-/** HTTP Basic Auth 校验（固定容忍前导 `user:`） */
-function basicAuthOK(request: Request, c: Creds): boolean {
+function basicAuthOK(request: Request, user: string, pass: string) {
   const h = request.headers.get("Authorization") || "";
   if (!h.startsWith("Basic ")) return false;
   let decoded = "";
@@ -47,9 +64,7 @@ function basicAuthOK(request: Request, c: Creds): boolean {
   }
   const i = decoded.indexOf(":");
   if (i < 0) return false;
-  const u = decoded.slice(0, i);
-  const p = decoded.slice(i + 1);
-  return u === c.user && p === c.pass;
+  return decoded.slice(0, i) === user && decoded.slice(i + 1) === pass;
 }
 
 async function gh(path: string, pat: string, init?: RequestInit) {
@@ -68,17 +83,9 @@ async function gh(path: string, pat: string, init?: RequestInit) {
 }
 
 /** 从 workflow yml 里解析 on.workflow_dispatch.inputs */
-function parseInputs(yaml: string): Array<{
-  name: string;
-  description: string;
-  required: boolean;
-  default: string;
-  type: string;
-  options: string[];
-}> {
+function parseInputs(yaml: string): InputDef[] {
   const lines = yaml.split(/\r?\n/);
 
-  // 1) 定位 on.workflow_dispatch 块
   let start = -1;
   let baseIndent = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -90,7 +97,6 @@ function parseInputs(yaml: string): Array<{
   }
   if (start === -1) return [];
 
-  // 2) 截到下一个同级或更浅的 key
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
     const l = lines[i];
@@ -101,7 +107,6 @@ function parseInputs(yaml: string): Array<{
   }
   const block = lines.slice(start + 1, end);
 
-  // 3) 找到 inputs: 行，确定其缩进
   let inpIdx = -1;
   let inpIndent = 0;
   for (let i = 0; i < block.length; i++) {
@@ -113,16 +118,8 @@ function parseInputs(yaml: string): Array<{
   }
   if (inpIdx === -1) return [];
 
-  const inputs: Array<{
-    name: string;
-    description: string;
-    required: boolean;
-    default: string;
-    type: string;
-    options: string[];
-  }> = [];
-
-  let cur: (typeof inputs)[number] | null = null;
+  const inputs: InputDef[] = [];
+  let cur: InputDef | null = null;
   let nameIndent = -1;
   let inOptions = false;
 
@@ -130,9 +127,8 @@ function parseInputs(yaml: string): Array<{
     const raw = block[i];
     if (!raw.trim() || /^\s*#/.test(raw)) continue;
     const indent = (raw.match(/^\s*/) as RegExpMatchArray)[0].length;
-    if (indent <= inpIndent) break; // 出了 inputs 范围
+    if (indent <= inpIndent) break;
 
-    // 列表项：- xxx（属于 options）
     const listM = raw.match(/^\s*-\s*(.+?)\s*$/);
     if (listM && inOptions && cur) {
       cur.options.push(listM[1].replace(/^["']|["']$/g, ""));
@@ -144,16 +140,8 @@ function parseInputs(yaml: string): Array<{
     const key = kv[1];
     const val = kv[2].replace(/^["']|["']$/g, "").trim();
 
-    // 判定是不是一个新的 input 名
     if (nameIndent === -1 || indent <= nameIndent) {
-      cur = {
-        name: key,
-        description: "",
-        required: false,
-        default: "",
-        type: "string",
-        options: [],
-      };
+      cur = { name: key, description: "", required: false, default: "", type: "string", options: [] };
       inputs.push(cur);
       nameIndent = indent;
       inOptions = false;
@@ -179,7 +167,6 @@ function parseInputs(yaml: string): Array<{
         break;
       case "options":
         inOptions = true;
-        // 兼容内联写法 options: [a, b, c]
         if (val.startsWith("[")) {
           cur.options = val
             .replace(/[\[\]]/g, "")
@@ -192,7 +179,6 @@ function parseInputs(yaml: string): Array<{
     }
   }
 
-  // 4) 给 choice 类型补默认值（GitHub 默认取第一个选项）
   for (const inp of inputs) {
     if (inp.type === "choice" && !inp.default && inp.options.length) {
       inp.default = inp.options[0];
@@ -202,47 +188,157 @@ function parseInputs(yaml: string): Array<{
   return inputs;
 }
 
+/** ============ 模板：与 workflow inputs 对账 ============
+ * 规则：
+ *  - 模板里缺少某个 input：属正常现象，不告警，原样使用 input 自身的默认值
+ *  - 模板里多出某个 input（文件已删除该项）：告警，该项不填入
+ *  - 模板里某个值不合法（choice 不在 options 内 boolean 非 true/false）：告警，回落到默认值
+ */
+function reconcile(inputs: InputDef[], tpl: Record<string, unknown>) {
+  const values: Record<string, string> = {};
+  const dropped: string[] = []; // 文件中已删除
+  const invalid: string[] = []; // 值不合法，已回落默认值
+
+  const known = new Set(inputs.map((i) => i.name));
+
+  for (const [k, v] of Object.entries(tpl)) {
+    if (!known.has(k)) {
+      dropped.push(k);
+      continue;
+    }
+  }
+
+  for (const inp of inputs) {
+    const raw = tpl[inp.name];
+    if (raw === undefined || raw === null || raw === "") {
+      values[inp.name] = inp.default || "";
+      continue;
+    }
+    const s = String(raw);
+    if (inp.type === "choice" && inp.options.length && !inp.options.includes(s)) {
+      invalid.push(inp.name);
+      values[inp.name] = inp.default || "";
+      continue;
+    }
+    if (inp.type === "boolean" && s !== "true" && s !== "false") {
+      invalid.push(inp.name);
+      values[inp.name] = inp.default || "false";
+      continue;
+    }
+    values[inp.name] = s;
+  }
+
+  return { values, dropped, invalid };
+}
+
+function safeParseTemplate(text: string): Record<string, unknown> {
+  try {
+    const o = JSON.parse(text);
+    if (o && typeof o === "object" && !Array.isArray(o)) return o as Record<string, unknown>;
+  } catch {
+    /* ignore */
+  }
+  return {};
+}
+
 /** ============ 主 Worker ============ */
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // ---- 前端页面与静态资源：不鉴权，直接返回 ----
+    // 前端页面一律放行，不做鉴权（不会触发浏览器原生 Basic Auth 框）
     if (!path.startsWith("/api/")) {
-      const assetPath = path === "/" ? "/index.html" : path;
-      return env.ASSETS.fetch(new Request(new URL(assetPath, url), request));
+      if (path === "/") return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
+      return env.ASSETS.fetch(request);
     }
 
     const creds = readCreds(env);
-
-    // 机密缺失时给出明确提示，而不是静默放行
     if (!creds.user || !creds.pass) {
-      return json(
-        { error: "服务端未配置账号机密（ghact_username / ghact_password）", code: "no_secret" },
-        503,
-      );
+      return json({ error: "管理员尚未在 Cloudflare 控制台配置机密", code: "no_secret" }, 503);
     }
 
-    // 所有 /api/* 均需 Basic Auth；不返回 WWW-Authenticate，避免浏览器弹原生登录框
-    if (!basicAuthOK(request, creds)) {
-      return json({ error: "未授权，请重新登录", code: "unauthorized" }, 401);
-    }
-
-    // ---- 会话校验 / 当前身份（不回显任何机密值）----
-    if (path === "/api/me") {
-      return json({ ok: true, user: creds.user, hasPat: !!creds.pat });
+    const authOK = basicAuthOK(request, creds.user, creds.pass);
+    if (!authOK) {
+      // 刻意不返回 WWW-Authenticate：否则浏览器会弹出原生登录框
+      return json({ error: "未授权", code: "unauthorized" }, 401);
     }
 
     if (!creds.pat) {
-      return json({ error: "服务端未设置 ghact_ghpat 机密", code: "no_pat" }, 503);
+      return json({ error: "尚未设置 ghact_ghpat 机密", code: "no_secret" }, 503);
     }
-    const pat = creds.pat;
+
+    if (path === "/api/me") {
+      return json({ ok: true, user: creds.user, hasPat: true });
+    }
+
+    // ---- 模板列表？repo & file ----
+    if (path === "/api/templates") {
+      const repo = url.searchParams.get("repo") || "";
+      const file = url.searchParams.get("file") || "";
+      if (!repo || !file) return json({ error: "缺少 repo 或 file" }, 400);
+      try {
+        const { results } = await env.DB.prepare(
+          "SELECT id, repo, file, template, created_at, updated_at FROM templates WHERE repo = ? AND file = ? ORDER BY id DESC",
+        )
+          .bind(repo, file)
+          .all<{ id: number; repo: string; file: string; template: string; created_at: string; updated_at: string }>();
+        const templates = (results || []).map((r) => ({
+          id: r.id,
+          repo: r.repo,
+          file: r.file,
+          template: safeParseTemplate(r.template),
+          created_at: r.created_at,
+          updated_at: r.updated_at,
+        }));
+        return json({ templates });
+      } catch (e: any) {
+        return json({ error: String(e?.message || e) }, 500);
+      }
+    }
+
+    // ---- 保存模板 ----
+    if (path === "/api/templates" && request.method === "POST") {
+      const body = (await request.json().catch(() => null)) as
+        | { repo?: string; file?: string; template?: Record<string, unknown> }
+        | null;
+      if (!body) return json({ error: "请求体不是合法 JSON" }, 400);
+      const repo = (body.repo || "").trim();
+      const file = (body.file || "").trim();
+      if (!repo || !file) return json({ error: "缺少 repo 或 file" }, 400);
+      const tpl = body.template && typeof body.template === "object" ? body.template : {};
+      const raw = JSON.stringify(tpl);
+      try {
+        const row = await env.DB.prepare(
+          "INSERT INTO templates (repo, file, template, updated_at) VALUES (?, ?, ?, datetime('now')) RETURNING id, repo, file, template, created_at, updated_at",
+        )
+          .bind(repo, file, raw)
+          .first<{ id: number; repo: string; file: string; template: string; created_at: string; updated_at: string }>();
+        return json(
+          { ok: true, template: { ...row, template: safeParseTemplate(String(row?.template || "{}")) } },
+          201,
+        );
+      } catch (e: any) {
+        return json({ error: String(e?.message || e) }, 500);
+      }
+    }
+
+    // ---- 删除模板 ----
+    const mTpl = path.match(/^\/api\/templates\/(\d+)$/);
+    if (mTpl && request.method === "DELETE") {
+      const id = Number(mTpl[1]);
+      try {
+        await env.DB.prepare("DELETE FROM templates WHERE id = ?").bind(id).run();
+        return json({ ok: true });
+      } catch (e: any) {
+        return json({ error: String(e?.message || e) }, 500);
+      }
+    }
 
     // ---- 仓库列表 ----
     if (path === "/api/repos") {
       const q = url.searchParams.get("q") || "";
-      const r = await gh("/user/repos?per_page=100&sort=updated", pat);
+      const r = await gh("/user/repos?per_page=100&sort=updated", creds.pat);
       if (!r.ok) return json({ error: `GitHub: ${r.status}` }, r.status);
       let repos = (await r.json()) as any[];
       if (q) repos = repos.filter((x) => x.full_name.toLowerCase().includes(q.toLowerCase()));
@@ -260,52 +356,62 @@ export default {
     const mWf = path.match(/^\/api\/repos\/([^/]+)\/([^/]+)\/workflows$/);
     if (mWf) {
       const [, owner, repo] = mWf;
-      const r = await gh(`/repos/${owner}/${repo}/actions/workflows`, pat);
+      const r = await gh(`/repos/${owner}/${repo}/actions/workflows`, creds.pat);
       if (!r.ok) return json({ error: `GitHub: ${r.status}` }, r.status);
       const data = (await r.json()) as any;
       return json({
-        workflows: data.workflows.map((w: any) => ({
-          id: w.id,
-          name: w.name,
-          path: w.path,
-          state: w.state,
-        })),
+        workflows: data.workflows.map((w: any) => ({ id: w.id, name: w.name, path: w.path, state: w.state })),
       });
     }
 
-    // ---- workflow 详情（解析 inputs）----
+    // ---- workflow 详情（解析 inputs，并附带可用模板）----
     const mDetail = path.match(/^\/api\/repos\/([^/]+)\/([^/]+)\/workflow$/);
     if (mDetail) {
       const [, owner, repo] = mDetail;
       const file = url.searchParams.get("file") || "";
-      const r = await gh(`/repos/${owner}/${repo}/actions/workflows/${file}`, pat);
+      const r = await gh(`/repos/${owner}/${repo}/actions/workflows/${file}`, creds.pat);
       if (!r.ok) return json({ error: `GitHub: ${r.status}` }, r.status);
       const info = (await r.json()) as any;
-      const c = await gh(`/repos/${owner}/${repo}/contents/${info.path}`, pat, {
+      const c = await gh(`/repos/${owner}/${repo}/contents/${info.path}`, creds.pat, {
         headers: { accept: "application/vnd.github.raw+json" },
       });
       const yaml = c.ok ? await c.text() : "";
-      return json({ name: info.name, path: info.path, inputs: parseInputs(yaml) });
+      const inputs = parseInputs(yaml);
+
+      let templates: Array<{ id: number; name: string; template: Record<string, unknown> }> = [];
+      try {
+        const { results } = await env.DB.prepare(
+          "SELECT id, template, updated_at FROM templates WHERE repo = ? AND file = ? ORDER BY id DESC",
+        )
+          .bind(`${owner}/${repo}`, info.path)
+          .all<{ id: number; template: string; updated_at: string }>();
+        templates = (results || []).map((t) => ({
+          id: t.id,
+          name: t.updated_at,
+          template: safeParseTemplate(t.template),
+        }));
+      } catch {
+        /* 模板读取失败不阻塞主流程 */
+      }
+
+      return json({ name: info.name, path: info.path, inputs, templates });
     }
 
     // ---- 触发 ----
     const mRun = path.match(/^\/api\/repos\/([^/]+)\/([^/]+)\/run$/);
     if (mRun && request.method === "POST") {
       const [, owner, repo] = mRun;
-      const body = (await request.json()) as {
-        file: string;
+      const body = (await request.json().catch(() => null)) as {
+        file?: string;
         ref?: string;
         inputs?: Record<string, string>;
-      };
+      } | null;
+      if (!body?.file) return json({ error: "缺少 file" }, 400);
       const ref = body.ref || "main";
-      const r = await gh(
-        `/repos/${owner}/${repo}/actions/workflows/${body.file}/dispatches`,
-        pat,
-        {
-          method: "POST",
-          body: JSON.stringify({ ref, inputs: body.inputs || {} }),
-        },
-      );
+      const r = await gh(`/repos/${owner}/${repo}/actions/workflows/${body.file}/dispatches`, creds.pat, {
+        method: "POST",
+        body: JSON.stringify({ ref, inputs: body.inputs || {} }),
+      });
       if (r.status === 204) return json({ ok: true });
       if (r.status === 200) return json({ ok: true, detail: await r.json() });
       return json({ error: `GitHub: ${r.status}`, detail: await r.text() }, r.status);
